@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 internal static class Program
 {
@@ -40,6 +41,7 @@ internal static class Program
             Application.SetCompatibleTextRenderingDefault(false);
             // After visual styles so MessageBox matches app chrome; before Run so user sees it first.
             CrashNotify.ShowStartupIfNeeded(uncleanPrior, unackedFatal);
+            SystemEvents.SessionEnding += OnSessionEnding;
             try
             {
                 Application.Run(new ShellHost());
@@ -51,6 +53,7 @@ internal static class Program
             }
             finally
             {
+                try { SystemEvents.SessionEnding -= OnSessionEnding; } catch { }
                 CrashNotify.MarkSessionEnded();
                 CrashLog.WriteInfo("Session end");
             }
@@ -85,6 +88,15 @@ internal static class Program
     internal static void LogError(Exception ex, string context)
     {
         CrashLog.WriteError(ex, context);
+    }
+
+    /// <summary>Logoff / reboot — clear running flag so next boot is not “unclean”.</summary>
+    private static void OnSessionEnding(object sender, SessionEndingEventArgs e)
+    {
+        try { CrashNotify.MarkSessionEnded(); }
+        catch { }
+        try { CrashLog.WriteInfo("Session ending (" + e.Reason + ")"); }
+        catch { }
     }
 
     private static void EnsureStartup()

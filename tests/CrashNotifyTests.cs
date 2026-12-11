@@ -18,6 +18,7 @@ internal static class CrashNotifyTests
             UnackedFatalUntilAck();
             SummarizeReadsTypeAndMessage();
             DynamicTitlesAndBodies();
+            StartupDialogOnlyForUnackedFatal();
         }
         finally
         {
@@ -82,6 +83,17 @@ internal static class CrashNotifyTests
         Expect(startCrash.IndexOf("crash", StringComparison.OrdinalIgnoreCase) >= 0, "startup crash title");
         string startUnclean = CrashNotify.BuildStartupTitle(false, true);
         Expect(startUnclean.IndexOf("unexpectedly", StringComparison.OrdinalIgnoreCase) >= 0, "startup unclean title");
+    }
+
+    private static void StartupDialogOnlyForUnackedFatal()
+    {
+        Expect(!CrashNotify.ShouldShowStartupDialog(false, false), "clean quiet");
+        Expect(!CrashNotify.ShouldShowStartupDialog(true, false), "unclean alone no modal");
+        Expect(CrashNotify.ShouldShowStartupDialog(false, true), "fatal alone modal");
+        Expect(CrashNotify.ShouldShowStartupDialog(true, true), "fatal with unclean modal");
+        // Unclean-only must not throw and must stay non-modal (no MessageBox in tests).
+        CrashNotify.ShowStartupIfNeeded(true, false);
+        Expect(true, "unclean-only ShowStartupIfNeeded returns");
     }
 
     private static void Expect(bool cond, string name)

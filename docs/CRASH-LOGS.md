@@ -17,9 +17,10 @@ QuickBrowse keeps local diagnostics under:
 Logging alone is easy to miss. QuickBrowse also shows a **MessageBox** with a dynamic title/body:
 
 1. **On crash (unhandled exception)** — title like `QuickBrowse — Argument` (from the exception type); body includes the message and log folder. Default action is **restart** (delayed so the single-instance mutex clears). UI-thread faults also offer **continue** or **exit**.
-2. **On next startup** — if the previous run left `session.running` (force-quit / kill) or an unacked `last-fatal.log`, a warning titled `QuickBrowse — previous crash` or `QuickBrowse — closed unexpectedly` can open the logs folder.
+2. **On next startup** — **only** when there is an **unacked** `last-fatal.log` (real prior crash). Title: `QuickBrowse — previous crash`; Yes opens the logs folder.
+3. **Unclean prior session** (`session.running` left after reboot / hard kill / Task Manager) — logged as `INFO Prior session unclean (no modal)` only. **No MessageBox**, so first boot after laptop restart is not blocked.
 
-Clean exits and intentional restarts remove `session.running` and write `Session end` to `app.log`. Native / process-corrupting faults may still bypass managed logging and only leave the running flag.
+Clean exits, logoff/reboot (`SessionEnding`), and intentional restarts remove `session.running` and write `Session end` / session-ending lines to `app.log`. Native / process-corrupting faults may still bypass managed logging and only leave the running flag.
 
 ## What is captured
 
