@@ -1801,6 +1801,7 @@ internal sealed class BrowseForm : Form
             if (File.Exists(full))
             {
                 Process.Start(new ProcessStartInfo(full) { UseShellExecute = true });
+                RecentSource.NotifyFileAccess(full);
                 _status.Text = "Opened file";
                 return;
             }
@@ -2988,8 +2989,12 @@ internal sealed class BrowseForm : Form
         DirEntry entry = SelectedEntry();
         if (entry == null || entry.IsDirectory || entry.IsDrive || string.IsNullOrEmpty(entry.FullPath))
             return;
+        // System Open-with dialog does not report the chosen app; bump system Recent only.
+        // Catalog Open with / default Open update app-specific jump lists.
         if (!ShellFileOps.OpenWith(entry.FullPath))
             SetActionStatus("Could not open Open with dialog");
+        else
+            RecentSource.NotifyAccess(entry.FullPath);
     }
 
     private void OnOpenInRequested(string appId)

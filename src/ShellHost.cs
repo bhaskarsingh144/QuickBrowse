@@ -87,6 +87,7 @@ internal sealed class ShellHost : ApplicationContext
         // Same as QuickView OnHandleCreated: start parked; first tick Rest/Reveal as Decide says.
         Place(false, false);
         LayoutChrome();
+        AppIdResolver.EnsureShortcutIndexAsync();
     }
 
     public RailForm Rail { get { return _rail; } }

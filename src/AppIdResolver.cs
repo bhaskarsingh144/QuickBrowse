@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 /// <summary>
 /// Resolves AppUserModelIDs for SHAddToRecentDocs(SHARD_APPIDINFO) so QuickBrowse
@@ -20,6 +21,7 @@ internal static class AppIdResolver
 
     private static DateTime _shortcutScanUtc;
     private static Dictionary<string, string> _shortcutByExePath;
+    private static int _shortcutWarmStarted; // 0 = idle, 1 = started
 
     private static readonly Guid PkeyFmt = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
     private static readonly PROPERTYKEY PkeyAppUserModelId = new PROPERTYKEY { fmtid = PkeyFmt, pid = 5 };
@@ -60,6 +62,28 @@ internal static class AppIdResolver
         CacheByExePath.Clear();
         _shortcutByExePath = null;
         _shortcutScanUtc = DateTime.MinValue;
+        Interlocked.Exchange(ref _shortcutWarmStarted, 0);
+    }
+
+    /// <summary>
+    /// Kick off a one-shot background Start Menu / Desktop .lnk AUMID scan.
+    /// Safe to call from UI; never blocks. ResolveForExe uses the index only after it is ready.
+    /// </summary>
+    public static void EnsureShortcutIndexAsync()
+    {
+        if (Interlocked.CompareExchange(ref _shortcutWarmStarted, 1, 0) != 0)
+            return;
+        ThreadPool.QueueUserWorkItem(delegate
+        {
+            try { ShortcutIndex(); }
+            catch { }
+        });
+    }
+
+    /// <summary>True when the background shortcut AUMID index has been built at least once.</summary>
+    public static bool ShortcutIndexReady
+    {
+        get { return _shortcutByExePath != null; }
     }
 
     public static string ResolveForExe(string exePath)
@@ -86,8 +110,15 @@ internal static class AppIdResolver
             return id;
         }
 
-        // Do not scan Start Menu on this hot path (UI notify / Open with). Curated map
-        // covers everyday apps; unpackaged apps commonly use the exe path as AppID.
+        // Prefer Start Menu AUMID only if the background index is already warm — never scan here.
+        Dictionary<string, string> map = _shortcutByExePath;
+        if (map != null && map.TryGetValue(full, out id) && !string.IsNullOrEmpty(id))
+        {
+            CacheByExePath[full] = id;
+            return id;
+        }
+
+        // Unpackaged apps commonly use the exe path as AppID.
         id = full;
         CacheByExePath[full] = id;
         return id;
@@ -112,17 +143,6 @@ internal static class AppIdResolver
         if (string.IsNullOrEmpty(exe))
             return null;
         return ResolveForExe(exe);
-    }
-
-    private static string TryFromStartMenuShortcut(string exeFullPath)
-    {
-        Dictionary<string, string> map = ShortcutIndex();
-        if (map == null)
-            return null;
-        string id;
-        if (map.TryGetValue(exeFullPath, out id))
-            return id;
-        return null;
     }
 
     private static Dictionary<string, string> ShortcutIndex()

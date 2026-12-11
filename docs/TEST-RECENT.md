@@ -4,7 +4,7 @@ Run `scripts\test.ps1` then `scripts\build.ps1` / launch `bin\QuickBrowse.exe`.
 
 **Source:** Windows Recent Items (`%AppData%\Microsoft\Windows\Recent`). Executables are filtered (OS + QB). Not recent apps.
 
-**Jump lists:** Folder browse also writes Explorer Automatic Destinations (`SHARD_APPIDINFO` + `Microsoft.Windows.Explorer`). Opening a file (default or Open with) writes system Recent plus the handler app’s AppUserModelID destinations (taskbar jump list for Explorer / VLC / PotPlayer / etc. when resolvable).
+**Jump lists:** Folder browse also writes Explorer Automatic Destinations (`SHARD_APPIDINFO` + `Microsoft.Windows.Explorer`). Opening a file via **default Open**, **typed path**, **Recent flyout**, or **catalog Open with** writes system Recent plus the handler app’s AppUserModelID destinations (taskbar jump list for Explorer / VLC / PotPlayer / etc. when resolvable). The Windows **Choose another app…** dialog only bumps system Recent (chosen app is unknown to QB). AUMIDs come from a curated map, then a background Start Menu `.lnk` index when warm.
 
 **UI:** Dense list flyout beside the rail (Pins-like), with date section headers, relative time on each row, and scroll when tall. Not a pane-sized icon grid.
 
@@ -35,11 +35,14 @@ Run `scripts\test.ps1` then `scripts\build.ps1` / launch `bin\QuickBrowse.exe`.
 ## Taskbar jump lists
 
 - [ ] Browse into a normal folder in QuickBrowse → pin File Explorer on the taskbar → jump list / Frequent shows that folder (may need a moment / re-open jump list)
-- [ ] Open a video via default association (or Open with → VLC / PotPlayer when installed) → that player’s taskbar jump list includes the file
-- [ ] Open a document via Open with → editor → that app’s jump list updates
+- [ ] Open a video via default Open or catalog Open with → VLC / PotPlayer → that player’s taskbar jump list includes the file
+- [ ] Type a file path in the path bar and Enter → file opens and appears in Recent / handler jump list
+- [ ] Open a document via catalog Open with → editor → that app’s jump list updates
+- [ ] Choose another app… → system Recent updates; app-specific jump list may not until that app registers the open itself
 - [ ] Opening `.exe` never adds Recent / jump destinations
+- [ ] Items opened in Explorer appear in QuickBrowse Recent after reopen / ≤5s while flyout is open
 
 ## Coexistence
 
 - [ ] Idle ~30s / park / Esc close Recent
-- [ ] QuickView / JumpDock unaffected (JumpDock may pick up new AutomaticDestinations on its own Refresh)
+- [ ] QuickView unaffected; JumpDock picks up AutomaticDestinations after Reload or jump-menu refresh (media tiles need JumpDock PR)
