@@ -211,9 +211,24 @@ internal static class CrashNotify
         return Path.Combine(CrashLog.RootDir(), FatalAckName);
     }
 
+    /// <summary>
+    /// True when startup should show a blocking MessageBox (unacked fatal only).
+    /// Unclean prior sessions (reboot / hard kill) are logged, not modal.
+    /// </summary>
+    public static bool ShouldShowStartupDialog(bool uncleanPrior, bool unackedFatal)
+    {
+        return unackedFatal;
+    }
+
     public static void ShowStartupIfNeeded(bool uncleanPrior, bool unackedFatal)
     {
-        if (!uncleanPrior && !unackedFatal)
+        if (uncleanPrior && !unackedFatal)
+        {
+            try { CrashLog.WriteInfo("Prior session unclean (no modal)"); }
+            catch { }
+            return;
+        }
+        if (!ShouldShowStartupDialog(uncleanPrior, unackedFatal))
             return;
         try
         {
@@ -228,12 +243,11 @@ internal static class CrashNotify
                 MessageBoxDefaultButton.Button2);
             if (r == DialogResult.Yes)
                 TryOpenLogsFolder(logs);
-            if (unackedFatal)
-                AcknowledgeFatal();
+            AcknowledgeFatal();
         }
         catch
         {
-            try { if (unackedFatal) AcknowledgeFatal(); } catch { }
+            try { AcknowledgeFatal(); } catch { }
         }
     }
 
