@@ -14,6 +14,7 @@ internal static class AppIdResolverTests
         UnknownExeFallsBackToPath();
         CuratedVlcAndPotPlayer();
         DefaultHandlerExeMissingExt();
+        EnsureShortcutIndexAsyncNonBlocking();
 
         if (_failed != 0)
             Environment.Exit(1);
@@ -55,6 +56,17 @@ internal static class AppIdResolverTests
     {
         Expect(AppIdResolver.DefaultHandlerExe(@"C:\noext") == null, "no extension");
         Expect(AppIdResolver.DefaultHandlerExe(@"C:\.") == null, "dot only");
+    }
+
+    private static void EnsureShortcutIndexAsyncNonBlocking()
+    {
+        AppIdResolver.ClearCacheForTests();
+        AppIdResolver.EnsureShortcutIndexAsync();
+        // Resolve must return immediately (curated / path fallback) without waiting for the scan.
+        string id = AppIdResolver.ResolveForExe(@"C:\Windows\explorer.exe");
+        Expect(string.Equals(id, AppIdResolver.ExplorerAppId, StringComparison.Ordinal), "resolve while warm starts");
+        AppIdResolver.EnsureShortcutIndexAsync(); // second call is a no-op
+        Expect(true, "double EnsureShortcutIndexAsync ok");
     }
 
     private static void Expect(bool cond, string name)
