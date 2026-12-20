@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 internal sealed class RecentEntry
 {
@@ -33,9 +34,202 @@ internal sealed class RecentBucketGroup
 /// Reads Windows Recent Items (FOLDERID_Recent .lnk shortcuts). Writes via SHAddToRecentDocs
 /// (system Recent + optional SHARD_APPIDINFO for Explorer / app jump lists).
 /// </summary>
+internal delegate string RecentResolveFn(string lnkPath);
+internal delegate bool RecentExistsFn(string path);
+
+internal sealed class RecentLnkStamp
+{
+    public string LnkPath;
+    public DateTime StampUtc;
+}
+
+/// <summary>
+/// In-memory Recent shortcut cache. Unchanged .lnk stamps reuse the last resolve.
+/// Tests inject resolve/exists so they do not need Windows Recent COM.
+/// </summary>
+internal sealed class RecentScanCache
+{
+    private readonly Dictionary<string, Slot> _map = new Dictionary<string, Slot>(StringComparer.OrdinalIgnoreCase);
+    private IList<RecentEntry> _snapshot = new List<RecentEntry>();
+    private bool _hasSnapshot;
+
+    public int ResolveCalls;
+    public bool HasSnapshot { get { return _hasSnapshot; } }
+
+    private sealed class Slot
+    {
+        public DateTime StampUtc;
+        public string Target;
+        public bool IsDirectory;
+        public bool Live;
+        public bool Resolved;
+    }
+
+    public IList<RecentEntry> Snapshot(int max)
+    {
+        return BuildListCopy(_snapshot, max);
+    }
+
+    public void Clear()
+    {
+        _map.Clear();
+        _snapshot = new List<RecentEntry>();
+        _hasSnapshot = false;
+        ResolveCalls = 0;
+    }
+
+    public IList<RecentEntry> Build(
+        IList<RecentLnkStamp> stamps,
+        int max,
+        RecentResolveFn resolve,
+        RecentExistsFn dirExists,
+        RecentExistsFn fileExists)
+    {
+        if (max < 1)
+            max = RecentSource.DefaultCap;
+        if (stamps == null)
+            stamps = new List<RecentLnkStamp>();
+
+        HashSet<string> liveLnks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        List<RecentLnkStamp> ordered = new List<RecentLnkStamp>();
+        for (int i = 0; i < stamps.Count; i++)
+        {
+            RecentLnkStamp s = stamps[i];
+            if (s == null || string.IsNullOrEmpty(s.LnkPath))
+                continue;
+            liveLnks.Add(s.LnkPath);
+            ordered.Add(s);
+        }
+
+        List<string> drop = new List<string>();
+        foreach (KeyValuePair<string, Slot> kv in _map)
+        {
+            if (!liveLnks.Contains(kv.Key))
+                drop.Add(kv.Key);
+        }
+        for (int i = 0; i < drop.Count; i++)
+            _map.Remove(drop[i]);
+
+        ordered.Sort(CompareStampNewestFirst);
+
+        List<RecentEntry> raw = new List<RecentEntry>();
+        HashSet<string> unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int uniqueLive = 0;
+
+        for (int i = 0; i < ordered.Count; i++)
+        {
+            RecentLnkStamp stamp = ordered[i];
+            Slot slot;
+            bool hit = _map.TryGetValue(stamp.LnkPath, out slot) && slot != null && slot.Resolved
+                && slot.StampUtc == stamp.StampUtc;
+            if (!hit)
+            {
+                slot = ResolveSlot(stamp, resolve, dirExists, fileExists);
+                _map[stamp.LnkPath] = slot;
+            }
+            else if (slot.Live && !string.IsNullOrEmpty(slot.Target))
+            {
+                bool stillLive = slot.IsDirectory ? SafeExists(dirExists, slot.Target) : SafeExists(fileExists, slot.Target);
+                if (!stillLive)
+                {
+                    slot.Live = false;
+                }
+            }
+
+            if (slot == null || !slot.Live || string.IsNullOrEmpty(slot.Target))
+                continue;
+            if (RecentSource.IsExecutable(slot.Target))
+                continue;
+
+            raw.Add(new RecentEntry
+            {
+                Path = slot.Target,
+                Title = PinStore.TitleFromPath(slot.Target),
+                IsDirectory = slot.IsDirectory,
+                LnkPath = stamp.LnkPath,
+                LastAccessUtc = stamp.StampUtc
+            });
+
+            string key = PinStore.Normalize(slot.Target);
+            if (key != null && unique.Add(key))
+                uniqueLive++;
+            if (uniqueLive >= max)
+                break;
+        }
+
+        IList<RecentEntry> built = RecentSource.BuildList(raw, max);
+        _snapshot = built;
+        _hasSnapshot = true;
+        return built;
+    }
+
+    private Slot ResolveSlot(RecentLnkStamp stamp, RecentResolveFn resolve, RecentExistsFn dirExists, RecentExistsFn fileExists)
+    {
+        Slot slot = new Slot();
+        slot.StampUtc = stamp.StampUtc;
+        slot.Resolved = true;
+        slot.Live = false;
+        ResolveCalls++;
+        string target = null;
+        try
+        {
+            if (resolve != null)
+                target = resolve(stamp.LnkPath);
+        }
+        catch
+        {
+            target = null;
+        }
+        if (string.IsNullOrEmpty(target) || RecentSource.IsExecutable(target))
+            return slot;
+        bool isDir = SafeExists(dirExists, target);
+        bool isFile = !isDir && SafeExists(fileExists, target);
+        if (!isDir && !isFile)
+            return slot;
+        slot.Target = target;
+        slot.IsDirectory = isDir;
+        slot.Live = true;
+        return slot;
+    }
+
+    private static bool SafeExists(RecentExistsFn fn, string path)
+    {
+        if (fn == null || string.IsNullOrEmpty(path))
+            return false;
+        try { return fn(path); }
+        catch { return false; }
+    }
+
+    private static int CompareStampNewestFirst(RecentLnkStamp a, RecentLnkStamp b)
+    {
+        int c = b.StampUtc.CompareTo(a.StampUtc);
+        if (c != 0)
+            return c;
+        return string.Compare(a.LnkPath, b.LnkPath, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static IList<RecentEntry> BuildListCopy(IList<RecentEntry> src, int max)
+    {
+        List<RecentEntry> copy = new List<RecentEntry>();
+        if (src == null)
+            return copy;
+        if (max < 1)
+            max = RecentSource.DefaultCap;
+        for (int i = 0; i < src.Count && copy.Count < max; i++)
+        {
+            if (src[i] != null)
+                copy.Add(src[i]);
+        }
+        return copy;
+    }
+}
+
 internal static class RecentSource
 {
     public const int DefaultCap = 36;
+
+    private static readonly object CacheLock = new object();
+    private static readonly RecentScanCache SharedCache = new RecentScanCache();
 
     private const uint SHARD_PATHW = 0x00000003;
     /// <summary>SHARDAPPIDINFO: IShellItem* + AppUserModelID (shellapi.h).</summary>
@@ -60,58 +254,94 @@ internal static class RecentSource
         return LoadFromFolder(folder, max);
     }
 
+    public static bool HasSnapshot()
+    {
+        lock (CacheLock)
+            return SharedCache.HasSnapshot;
+    }
+
+    public static IList<RecentEntry> CachedList(int max)
+    {
+        lock (CacheLock)
+            return SharedCache.Snapshot(max);
+    }
+
+    public static void ResetCache()
+    {
+        lock (CacheLock)
+            SharedCache.Clear();
+    }
+
     public static IList<RecentEntry> LoadFromFolder(string recentFolder, int max)
     {
-        List<RecentEntry> raw = new List<RecentEntry>();
-        if (string.IsNullOrEmpty(recentFolder) || !Directory.Exists(recentFolder))
-            return BuildList(raw, max);
-
-        string[] links;
-        try
+        if (max < 1)
+            max = DefaultCap;
+        List<RecentLnkStamp> stamps = EnumerateStamps(recentFolder);
+        lock (CacheLock)
         {
-            links = Directory.GetFiles(recentFolder, "*.lnk");
+            return SharedCache.Build(stamps, max, ResolveShortcutTarget, Directory.Exists, File.Exists);
         }
-        catch
+    }
+
+    /// <summary>
+    /// Resolve Recent items on a dedicated STA thread so IShellLink never blocks the UI.
+    /// </summary>
+    public static void LoadAsync(int max, Action<IList<RecentEntry>> done)
+    {
+        if (max < 1)
+            max = DefaultCap;
+
+        Thread t = new Thread(delegate()
         {
-            return BuildList(raw, max);
-        }
-
-        for (int i = 0; i < links.Length; i++)
-        {
-            string lnk = links[i];
-            DateTime stamp = DateTime.MinValue;
-            try { stamp = File.GetLastWriteTimeUtc(lnk); }
-            catch { continue; }
-
-            string target = ResolveShortcutTarget(lnk);
-            if (string.IsNullOrEmpty(target))
-                continue;
-
-            bool isDir = false;
-            bool isFile = false;
+            IList<RecentEntry> list = null;
             try
             {
-                isDir = Directory.Exists(target);
-                isFile = !isDir && File.Exists(target);
+                list = Load(max);
             }
             catch
             {
-                continue;
+                list = CachedList(max);
             }
-            if (!isDir && !isFile)
-                continue;
-
-            raw.Add(new RecentEntry
+            if (done != null)
             {
-                Path = target,
-                Title = PinStore.TitleFromPath(target),
-                IsDirectory = isDir,
-                LnkPath = lnk,
-                LastAccessUtc = stamp
-            });
-        }
+                try { done(list); }
+                catch { }
+            }
+        });
+        t.IsBackground = true;
+        t.SetApartmentState(ApartmentState.STA);
+        t.Name = "QuickBrowse-Recent";
+        t.Start();
+    }
 
-        return BuildList(raw, max);
+    internal static List<RecentLnkStamp> EnumerateStamps(string recentFolder)
+    {
+        List<RecentLnkStamp> stamps = new List<RecentLnkStamp>();
+        if (string.IsNullOrEmpty(recentFolder) || !Directory.Exists(recentFolder))
+            return stamps;
+        FileInfo[] files;
+        try
+        {
+            files = new DirectoryInfo(recentFolder).GetFiles("*.lnk");
+        }
+        catch
+        {
+            return stamps;
+        }
+        for (int i = 0; i < files.Length; i++)
+        {
+            FileInfo fi = files[i];
+            if (fi == null)
+                continue;
+            DateTime stamp = DateTime.MinValue;
+            try { stamp = fi.LastWriteTimeUtc; }
+            catch { continue; }
+            RecentLnkStamp s = new RecentLnkStamp();
+            s.LnkPath = fi.FullName;
+            s.StampUtc = stamp;
+            stamps.Add(s);
+        }
+        return stamps;
     }
 
     /// <summary>

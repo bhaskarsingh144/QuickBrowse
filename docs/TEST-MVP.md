@@ -13,7 +13,7 @@ Pins: see [`TEST-PINS.md`](TEST-PINS.md). Recent: see [`TEST-RECENT.md`](TEST-RE
 - [ ] Tooltip on place hover
 - [ ] Click Downloads → detached pane opens with gap; lists folder
 - [ ] Single-click folder enters; single-click file opens with shell
-- [ ] Right-click item → shell menu (Open with / Properties / type verbs); empty area → background menu
+- [ ] Right-click item → managed QuickBrowse menu (Open with / Properties / type verbs); empty area → background menu
 - [ ] Back / Up / crumbs / Ctrl+L·F4 edit path / Filter (Ctrl+F) / New folder · Refresh · Clipboard / Del / Explorer / Pin / view (+ Show hidden) / ×
 - [ ] Esc ladder: cancel path edit → clear filter → blur filter → close pane
 - [ ] While Filter/path focused: typing works; Delete/Ctrl+C/X/V do not hit list actions

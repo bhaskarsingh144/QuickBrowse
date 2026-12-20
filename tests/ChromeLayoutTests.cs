@@ -16,10 +16,25 @@ internal static class ChromeLayoutTests
         CenterNearFraction();
         PaneClearsSiblingStrips();
         CtxMetricsScaleWithDpi();
+        OrganizeButtonsFitClampedPane();
 
         Console.WriteLine();
         Console.WriteLine("ChromeLayout tests: {0} passed, {1} failed", _passed, _failed);
         return _failed == 0 ? 0 : 1;
+    }
+
+    private static void OrganizeButtonsFitClampedPane()
+    {
+        int wide = ChromeLayout.PaneOrganizeBtnWidthPx(1092, 96f, 1f);
+        ExpectTrue(wide == ChromeLayout.PaneChromeBtnWidthDip, "wide pane keeps ideal organize btn");
+        int narrow = ChromeLayout.PaneOrganizeBtnWidthPx(420, 96f, 1f);
+        ExpectTrue(narrow < wide, "clamped pane shrinks organize btn");
+        int viewW = ChromeLayout.PaneViewDropWidthDip;
+        int edge = 12;
+        int gap = 8;
+        int group = 16;
+        int used = edge * 2 + narrow * 9 + gap * 7 + group * 2 + viewW;
+        ExpectTrue(used <= 420, "organize row fits clamped pane (" + used + ")");
     }
 
     private static void CtxMetricsScaleWithDpi()

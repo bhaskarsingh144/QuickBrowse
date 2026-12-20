@@ -247,6 +247,27 @@ internal static class ChromeLayout
         return new Rectangle(left, top, wantW, wantH);
     }
 
+    /// <summary>
+    /// Organize-row button width that keeps New/Refresh/…/Pin and the view chip
+    /// from overlapping when the pane is width-clamped.
+    /// </summary>
+    public static int PaneOrganizeBtnWidthPx(int paneWidth, float dpi, float fit)
+    {
+        int ideal = DisplayScale.Px(PaneChromeBtnWidthDip, dpi, fit);
+        int edge = DisplayScale.Px(12, dpi, fit);
+        int gap = DisplayScale.Px(8, dpi, fit);
+        int group = DisplayScale.Px(16, dpi, fit);
+        int viewW = DisplayScale.Px(PaneViewDropWidthDip, dpi, fit);
+        int gaps = gap * 7 + group * 2;
+        int avail = paneWidth - edge * 2 - viewW - gaps;
+        if (avail < 9)
+            avail = 9;
+        int fitted = avail / 9;
+        if (fitted < 1)
+            fitted = 1;
+        return fitted < ideal ? fitted : ideal;
+    }
+
     /// <summary>True when pane does not intersect synthetic top/right sibling hover strips.</summary>
     public static bool PaneClearsSiblingStrips(Rectangle pane, Rectangle work, int topStripPx, int rightStripPx)
     {

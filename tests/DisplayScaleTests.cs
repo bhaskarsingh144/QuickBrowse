@@ -1,4 +1,5 @@
 using System;
+using System.Drawing;
 
 /// <summary>
 /// Cases for layout Fit / TextFit on common panels (esp. 16" FHD / FHD+).
@@ -48,6 +49,10 @@ internal static class DisplayScaleTests
         // 4K laptop still uses the soft laptop path, not desktop full Fit yank at 100%.
         DisplayProfile fourKLaptop = Profile(3840, 2160, 96f, 15.6f, false);
         ExpectTrue(!DisplayScale.IsLargeDesktop(fourKLaptop), "15.6\" 4K is not large desktop");
+
+        Rectangle desk = new Rectangle(0, 0, 3840, 2160);
+        DisplayProfile measured = DisplayScale.Measure(144f, desk);
+        ExpectTrue(measured.PhysW == 3840 && measured.PhysH == 2160, "Measure uses supplied monitor bounds");
 
         // Logical height curve sanity (desktop diagonal → no laptop floor)
         ExpectFloat(0.88f, CallFitHeight(1080f), 0.001f, "curve 1080 → 0.88");

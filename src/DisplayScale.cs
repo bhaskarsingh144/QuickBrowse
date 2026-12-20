@@ -33,9 +33,15 @@ internal static class DisplayScale
 {
     public static DisplayProfile Measure(float dpi)
     {
+        return Measure(dpi, Screen.PrimaryScreen.Bounds);
+    }
+
+    public static DisplayProfile Measure(float dpi, Rectangle bounds)
+    {
         if (dpi < 96f)
             dpi = 96f;
-        Rectangle bounds = Screen.PrimaryScreen.Bounds;
+        if (bounds.Width < 1 || bounds.Height < 1)
+            bounds = Screen.PrimaryScreen.Bounds;
         DisplayProfile p = new DisplayProfile();
         p.PhysW = bounds.Width;
         p.PhysH = bounds.Height;
@@ -49,6 +55,32 @@ internal static class DisplayScale
         p.Fit = ComputeFit(p);
         p.TextFit = ComputeTextFit(p);
         return p;
+    }
+
+    public static Rectangle BoundsFor(Control control)
+    {
+        try
+        {
+            if (control != null && control.IsHandleCreated)
+                return Screen.FromHandle(control.Handle).Bounds;
+        }
+        catch
+        {
+        }
+        return Screen.PrimaryScreen.Bounds;
+    }
+
+    public static Rectangle WorkAreaFor(Control control)
+    {
+        try
+        {
+            if (control != null && control.IsHandleCreated)
+                return Screen.FromHandle(control.Handle).WorkingArea;
+        }
+        catch
+        {
+        }
+        return Screen.PrimaryScreen.WorkingArea;
     }
 
     /// <summary>Layout DIPs → device pixels: dip × (Dpi/96) × Fit.</summary>

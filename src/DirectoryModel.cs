@@ -260,3 +260,157 @@ internal static class DirectoryModel
         return false;
     }
 }
+
+/// <summary>
+/// In-memory folder listing cache for instant place switches.
+/// Key is path + show-hidden; folder last-write is stored with the listing.
+/// </summary>
+internal static class ListingCache
+{
+    private sealed class Slot
+    {
+        public DateTime StampUtc;
+        public DirectoryListing Listing;
+    }
+
+    private static readonly object Gate = new object();
+    private static readonly Dictionary<string, Slot> Map = new Dictionary<string, Slot>(StringComparer.OrdinalIgnoreCase);
+    private const int MaxSlots = 24;
+
+    public static string MakeKey(bool thisPc, string path, bool showHidden)
+    {
+        string p = thisPc ? "ThisPC" : (path ?? "");
+        return (showHidden ? "H|" : "V|") + p;
+    }
+
+    public static DateTime FolderStamp(bool thisPc, string path)
+    {
+        if (thisPc || string.IsNullOrEmpty(path))
+            return DateTime.MinValue;
+        try
+        {
+            if (!Directory.Exists(path))
+                return DateTime.MinValue;
+            return Directory.GetLastWriteTimeUtc(path);
+        }
+        catch
+        {
+            return DateTime.MinValue;
+        }
+    }
+
+    public static bool TryGet(string key, out DirectoryListing listing, out DateTime stampUtc)
+    {
+        listing = null;
+        stampUtc = DateTime.MinValue;
+        if (string.IsNullOrEmpty(key))
+            return false;
+        lock (Gate)
+        {
+            Slot slot;
+            if (!Map.TryGetValue(key, out slot) || slot == null || slot.Listing == null)
+                return false;
+            listing = Clone(slot.Listing);
+            stampUtc = slot.StampUtc;
+            return listing != null;
+        }
+    }
+
+    public static void Store(string key, DateTime stampUtc, DirectoryListing listing)
+    {
+        if (string.IsNullOrEmpty(key) || listing == null)
+            return;
+        lock (Gate)
+        {
+            if (Map.Count >= MaxSlots && !Map.ContainsKey(key))
+            {
+                string first = null;
+                foreach (string k in Map.Keys)
+                {
+                    first = k;
+                    break;
+                }
+                if (first != null)
+                    Map.Remove(first);
+            }
+            Slot slot = new Slot();
+            slot.StampUtc = stampUtc;
+            slot.Listing = Clone(listing);
+            Map[key] = slot;
+        }
+    }
+
+    public static void Clear()
+    {
+        lock (Gate)
+            Map.Clear();
+    }
+
+    public static bool SameListing(DirectoryListing a, DirectoryListing b)
+    {
+        if (a == null || b == null)
+            return false;
+        if (!string.Equals(a.Error ?? "", b.Error ?? "", StringComparison.Ordinal))
+            return false;
+        if (!string.Equals(a.Path ?? "", b.Path ?? "", StringComparison.OrdinalIgnoreCase))
+            return false;
+        IList<DirEntry> ea = a.Entries;
+        IList<DirEntry> eb = b.Entries;
+        int ca = ea == null ? 0 : ea.Count;
+        int cb = eb == null ? 0 : eb.Count;
+        if (ca != cb)
+            return false;
+        for (int i = 0; i < ca; i++)
+        {
+            DirEntry x = ea[i];
+            DirEntry y = eb[i];
+            if (x == null || y == null)
+            {
+                if (x != y)
+                    return false;
+                continue;
+            }
+            if (x.IsDirectory != y.IsDirectory || x.IsDrive != y.IsDrive)
+                return false;
+            if (x.Length != y.Length)
+                return false;
+            if (x.LastWriteTime != y.LastWriteTime)
+                return false;
+            if (!string.Equals(x.FullPath ?? "", y.FullPath ?? "", StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (!string.Equals(x.Name ?? "", y.Name ?? "", StringComparison.Ordinal))
+                return false;
+        }
+        return true;
+    }
+
+    public static DirectoryListing Clone(DirectoryListing src)
+    {
+        if (src == null)
+            return null;
+        DirectoryListing copy = new DirectoryListing();
+        copy.Path = src.Path;
+        copy.Error = src.Error;
+        copy.Entries = new List<DirEntry>();
+        if (src.Entries == null)
+            return copy;
+        for (int i = 0; i < src.Entries.Count; i++)
+        {
+            DirEntry e = src.Entries[i];
+            if (e == null)
+                continue;
+            DirEntry c = new DirEntry();
+            c.Name = e.Name;
+            c.FullPath = e.FullPath;
+            c.IsDirectory = e.IsDirectory;
+            c.IsDrive = e.IsDrive;
+            c.Length = e.Length;
+            c.LastWriteTime = e.LastWriteTime;
+            c.TypeName = e.TypeName;
+            c.HasSize = e.HasSize;
+            c.HasDate = e.HasDate;
+            copy.Entries.Add(c);
+        }
+        return copy;
+    }
+}

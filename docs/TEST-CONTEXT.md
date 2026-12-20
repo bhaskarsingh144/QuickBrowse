@@ -2,7 +2,7 @@
 
 Run `scripts\test.ps1` then `scripts\build.ps1` / launch `bin\QuickBrowse.exe`.
 
-**Expectation:** managed dark **rounded** QuickBrowse menu (not shell `IContextMenu`), with Win11-like icon row and curated verbs. Escape hatch: Show in Explorer.
+**Expectation:** folder-view and Recents flyout right-click use the managed dark **rounded** QuickBrowse menu (not in-process shell `IContextMenu`), with Win11-like icon row and curated verbs. Escape hatch: Show in Explorer. Recents verbs run against the right-clicked path even when the browse pane is closed.
 
 ## Automated gate
 
@@ -49,6 +49,7 @@ Run `scripts\test.ps1` then `scripts\build.ps1` / launch `bin\QuickBrowse.exe`.
 
 ## Regression
 
-- [ ] No return of in-process `IContextMenu` crashes
+- [ ] No return of in-process `IContextMenu` crashes (folder view and Recents stay managed)
+- [ ] Recents right-click shows the same rounded QuickBrowse menu as folder view, not the Windows shell menu
 - [ ] QuickView + JumpDock unaffected
 - [ ] No duplicate **Open in** menu item

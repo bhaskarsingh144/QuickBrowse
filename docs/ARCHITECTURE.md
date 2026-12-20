@@ -11,9 +11,10 @@ QuickBrowse.exe (single instance)
 ├── RailForm          left-edge host (park/reveal owner)
 ├── BrowseForm        attached pane (child logically; may be owned HWND)
 ├── PlacesCatalog     Known Folder + This PC + pins
-├── DirectoryModel    enumerate / watch (optional FileSystemWatcher later)
+├── DirectoryModel    enumerate + ListingCache for instant place switches
+├── RecentSource      Windows Recent .lnk stamp cache + STA refresh
 ├── ShellChrome       local copy; must support ShellEdge.Left
-├── DisplayScale      DPI × Fit (pattern from siblings)
+├── DisplayScale      DPI × Fit (monitor that owns the rail)
 └── IconCache         SHGetFileInfo / ImageList
 ```
 
@@ -31,7 +32,7 @@ This PC: enumerate `DriveInfo.GetDrives()` + optionally shell “This PC” name
 
 ## Directory listing
 
-v0: synchronous enumerate on background thread → marshal to UI; cap or virtualize if >N entries.
+Enumerate on a background thread → marshal to UI. Revisit a place from `ListingCache` immediately, then refresh. Icons load off the UI thread for the current view only.
 
 Do **not** host `IExplorerBrowser` in v0 unless OPEN-QUESTIONS demands full shell fidelity (heavier, less custom aesthetics).
 
