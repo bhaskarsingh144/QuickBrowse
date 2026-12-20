@@ -10,7 +10,7 @@ Run `scripts\test.ps1` then `scripts\build.ps1` / launch `bin\QuickBrowse.exe`.
 
 ## Automated gate
 
-- [ ] `scripts\test.ps1` — AppIdResolverTests + RecentSourceTests (buckets, relative time, cap, notify guards) + PinSessionTests
+- [ ] `scripts\test.ps1` — AppIdResolverTests + RecentSourceTests (buckets, relative time, cap, notify guards, stamp cache) + PinSessionTests
 
 ## Rail
 
@@ -21,12 +21,14 @@ Run `scripts\test.ps1` then `scripts\build.ps1` / launch `bin\QuickBrowse.exe`.
 ## Recent list
 
 - [ ] Flyout sits beside the rail (wider than Pins); not the browse-pane slot
+- [ ] Opening Recent paints immediately from the last snapshot (no 2–3s stall vs Pins)
 - [ ] Sections: **Today** / **Yesterday** / **Earlier this week** / **Older** as needed
-- [ ] Each row: shell icon + title + relative time (right); tooltip = full path
+- [ ] Each row: shell icon + title + relative time (right); tooltip = full path; title and time do not overlap
 - [ ] Scroll works cleanly (no smear / stuck headers)
 - [ ] Folder → pane; file → default app; flyout closes
 - [ ] Empty state readable; no `.exe` entries
-- [ ] Right-click → Open / Show in Explorer / Copy path
+- [ ] Right-click a Recent item → managed QuickBrowse menu (same as folder view: icon row, Open, Open with, Pin, Send to, Compress/Extract, copy verbs, Duplicate, shortcut, Terminal, Run as admin, Show in Explorer, Properties)
+- [ ] Right-click a Recent folder vs a file shows type-appropriate verbs (Pin / Terminal on folders; Open with / SHA-256 on files; Extract on archives)
 
 ## Pins regression
 

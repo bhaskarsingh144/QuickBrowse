@@ -13,7 +13,7 @@ Not a teardown of every Explorer feature. Focus: where a **left-edge companion**
 ## Where Explorer still wins (do not fight early)
 
 - Full shell namespace (Control Panel, network neighborhood quirks)
-- Shell `IContextMenu` / third-party shell verbs (QB uses managed dark menus; Open in Explorer for the rest)
+- Folder view and Recents use the same managed dark QuickBrowse menus; full Explorer shell verbs remain via Show in Explorer
 - Preview handlers, complex multi-select + drag to arbitrary targets
 - Search indexed query UI
 - Default file manager replacement / set-as-default politics

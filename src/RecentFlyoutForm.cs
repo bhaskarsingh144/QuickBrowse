@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.IO;
 using System.Windows.Forms;
 
 /// <summary>
@@ -23,10 +24,7 @@ internal sealed class RecentFlyoutForm : Form
     private readonly Panel _viewport;
     private readonly CanvasPanel _canvas;
     private readonly ChromeScrollBar _bar;
-    private readonly ContextMenuStrip _menu;
-    private readonly ToolStripMenuItem _openItem;
-    private readonly ToolStripMenuItem _explorerItem;
-    private readonly ToolStripMenuItem _copyItem;
+    private readonly BrowseContextMenu _ctxMenu;
     private readonly ToolTip _tip;
 
     private readonly List<RecentEntry> _entries = new List<RecentEntry>();
@@ -38,12 +36,15 @@ internal sealed class RecentFlyoutForm : Form
     private Font _emptyFont;
     private float _dpi = 96f;
     private float _fit = 1f;
+    private float _textFit = 1f;
     private int _hot = -1;
     private int _active = -1;
     private int _menuIndex = -1;
+    private DirEntry _menuEntry;
     private int _scrollY;
     private int _contentH;
     private bool _syncingScroll;
+    private bool _loading;
 
     public RecentFlyoutForm(ShellHost session)
     {
@@ -89,13 +90,29 @@ internal sealed class RecentFlyoutForm : Form
             BeginInvoke(new MethodInvoker(ShellChrome.ElevateProcessToolTips));
         };
 
-        _menu = new ContextMenuStrip();
-        _openItem = new ToolStripMenuItem("Open", null, delegate { ActivateHit(_menuIndex); });
-        _explorerItem = new ToolStripMenuItem("Show in Explorer", null, delegate { ShowInExplorerMenu(); });
-        _copyItem = new ToolStripMenuItem("Copy path", null, delegate { CopyPathMenu(); });
-        _menu.Items.Add(_openItem);
-        _menu.Items.Add(_explorerItem);
-        _menu.Items.Add(_copyItem);
+        _ctxMenu = new BrowseContextMenu();
+        _ctxMenu.OpenRequested += delegate { ActivateHit(_menuIndex); };
+        _ctxMenu.OpenWithRequested += OpenMenuWith;
+        _ctxMenu.OpenInRequested += OpenMenuIn;
+        _ctxMenu.PinToggleRequested += PinMenuFolder;
+        _ctxMenu.CutRequested += delegate { ClipboardMenu(true); };
+        _ctxMenu.CopyRequested += delegate { ClipboardMenu(false); };
+        _ctxMenu.PasteRequested += PasteMenu;
+        _ctxMenu.CopyPathRequested += CopyMenuPath;
+        _ctxMenu.CopyNameRequested += CopyMenuName;
+        _ctxMenu.CopyPathQuotedRequested += CopyMenuPathQuoted;
+        _ctxMenu.CopyHashRequested += CopyMenuHash;
+        _ctxMenu.RenameRequested += RenameMenu;
+        _ctxMenu.DeleteRequested += DeleteMenu;
+        _ctxMenu.DuplicateRequested += DuplicateMenu;
+        _ctxMenu.CreateShortcutRequested += ShortcutMenu;
+        _ctxMenu.RunAsAdminRequested += RunMenuAsAdmin;
+        _ctxMenu.ExplorerRequested += ShowMenuInExplorer;
+        _ctxMenu.PropertiesRequested += ShowMenuProperties;
+        _ctxMenu.CompressWithRequested += CompressMenu;
+        _ctxMenu.ExtractWithRequested += ExtractMenu;
+        _ctxMenu.TerminalRequested += TerminalMenu;
+        _ctxMenu.SendToRequested += SendToMenu;
     }
 
     protected override bool ShowWithoutActivation { get { return true; } }
@@ -121,7 +138,7 @@ internal sealed class RecentFlyoutForm : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         if (_tip != null) _tip.Dispose();
-        if (_menu != null) _menu.Dispose();
+        if (_ctxMenu != null) _ctxMenu.Dispose();
         DisposeFonts();
         base.OnFormClosed(e);
     }
@@ -170,6 +187,11 @@ internal sealed class RecentFlyoutForm : Form
         if (_emptyFont != null) { _emptyFont.Dispose(); _emptyFont = null; }
     }
 
+    public bool IsContextMenuOpen
+    {
+        get { return _ctxMenu != null && _ctxMenu.IsOpen; }
+    }
+
     public void Remeasure()
     {
         try
@@ -179,11 +201,14 @@ internal sealed class RecentFlyoutForm : Form
         }
         catch { _dpi = 96f; }
         if (_dpi < 96f) _dpi = 96f;
-        DisplayProfile profile = DisplayScale.Measure(_dpi);
+        DisplayProfile profile = DisplayScale.Measure(_dpi, DisplayScale.BoundsFor(this));
         _dpi = profile.Dpi;
         _fit = profile.Fit;
         float textFit = profile.TextFit < 0.8f ? 0.8f : profile.TextFit;
+        _textFit = textFit;
         float em = ChromeLayout.FontEm(_fit, textFit);
+        if (_ctxMenu != null)
+            _ctxMenu.ApplyMetrics(_dpi, _fit, _textFit);
 
         DisposeFonts();
         _sectionFont = ChromeFonts.CreateLabel(ChromeLayout.UiPt - 1f, em);
@@ -198,9 +223,19 @@ internal sealed class RecentFlyoutForm : Form
         Invalidate();
     }
 
+    public void SetLoading(bool loading)
+    {
+        if (_loading == loading)
+            return;
+        _loading = loading;
+        LayoutRows();
+        _canvas.Invalidate();
+    }
+
     public void SetEntries(IList<RecentEntry> entries, string activePath)
     {
         int preserve = _scrollY;
+        _loading = false;
         _entries.Clear();
         if (entries != null)
         {
@@ -383,7 +418,7 @@ internal sealed class RecentFlyoutForm : Form
             {
                 Rectangle r = new Rectangle(side, Px(16), Math.Max(8, _canvas.Width - side * 2), Math.Max(40, _viewport.Height - Px(32)));
                 TextRenderer.DrawText(g,
-                    "No recent items yet",
+                    _loading ? "Loading…" : "No recent items yet",
                     _emptyFont,
                     r,
                     UiTheme.TextSecondary,
@@ -443,20 +478,29 @@ internal sealed class RecentFlyoutForm : Form
 
             string meta = RecentSource.FormatRelativeTime(entry.LastAccessUtc, nowUtc);
             int metaW = 0;
+            int gutter = Px(16);
+            int titleMin = Px(80);
+            int tx = ix + iconSize + gap;
             if (_metaFont != null && !string.IsNullOrEmpty(meta))
             {
                 Size mz = TextRenderer.MeasureText(meta, _metaFont, new Size(int.MaxValue, int.MaxValue),
                     TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
-                metaW = Math.Min(chip.Width / 3, mz.Width + Px(4));
-                Rectangle metaR = new Rectangle(chip.Right - metaW - Px(8), chip.Y, metaW, chip.Height);
-                TextRenderer.DrawText(g, meta, _metaFont, metaR, UiTheme.Muted,
-                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                int metaCap = Math.Max(Px(40), chip.Right - tx - titleMin - gutter - Px(8));
+                metaW = Math.Min(metaCap, mz.Width + Px(6));
+                if (metaW < Px(28))
+                    metaW = 0;
+                if (metaW > 0)
+                {
+                    Rectangle metaR = new Rectangle(chip.Right - metaW - Px(8), chip.Y, metaW, chip.Height);
+                    TextRenderer.DrawText(g, meta, _metaFont, metaR, UiTheme.Muted,
+                        TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                }
             }
 
             if (_labelFont != null)
             {
-                int tx = ix + iconSize + gap;
-                int tw = Math.Max(8, chip.Right - tx - metaW - Px(12));
+                int titleRight = metaW > 0 ? (chip.Right - metaW - Px(8) - gutter) : (chip.Right - Px(8));
+                int tw = Math.Max(8, titleRight - tx);
                 Rectangle titleR = new Rectangle(tx, chip.Y, tw, chip.Height);
                 Color ink = isActive ? UiTheme.Accent : UiTheme.Text;
                 TextRenderer.DrawText(g, entry.Title ?? "", _labelFont, titleR, ink,
@@ -500,7 +544,27 @@ internal sealed class RecentFlyoutForm : Form
         else if (e.Button == MouseButtons.Right)
         {
             _menuIndex = index;
-            _menu.Show(_canvas, e.Location);
+            RecentEntry recent = _rows[index].Entry;
+            _tip.Hide(_canvas);
+            _tip.SetToolTip(_canvas, "");
+            _menuEntry = ToDirEntry(recent);
+            if (_menuEntry == null)
+                return;
+            bool pinned = _menuEntry.IsDirectory && _session.IsPathPinned(_menuEntry.FullPath);
+            string pasteFolder = _menuEntry.IsDirectory
+                ? _menuEntry.FullPath
+                : Path.GetDirectoryName(_menuEntry.FullPath);
+            bool canPaste = !string.IsNullOrEmpty(pasteFolder) && Directory.Exists(pasteFolder)
+                && ShellClipboard.CanPaste();
+            try
+            {
+                _ctxMenu.ShowForItem(_canvas, e.Location, _menuEntry, pinned, canPaste);
+            }
+            catch (Exception ex)
+            {
+                Program.LogError(ex, "context-menu");
+                Status("Menu failed: " + ex.Message);
+            }
         }
     }
 
@@ -514,31 +578,446 @@ internal sealed class RecentFlyoutForm : Form
         _session.OnRecentItemClicked(entry.Path);
     }
 
-    private void ShowInExplorerMenu()
+    private static DirEntry ToDirEntry(RecentEntry recent)
     {
-        if (_menuIndex < 0 || _menuIndex >= _rows.Count || _rows[_menuIndex].IsSection)
-            return;
-        string path = _rows[_menuIndex].Entry.Path;
+        if (recent == null || string.IsNullOrEmpty(recent.Path))
+            return null;
+        DirEntry entry = new DirEntry();
+        entry.FullPath = recent.Path;
+        entry.IsDirectory = recent.IsDirectory;
+        entry.Name = PinStore.TitleFromPath(recent.Path);
+        if (string.IsNullOrEmpty(entry.Name))
+            entry.Name = recent.Title;
+        if (string.IsNullOrEmpty(entry.Name))
+            entry.Name = recent.Path;
         try
         {
-            Process.Start("explorer.exe", "/select,\"" + path + "\"");
+            if (recent.IsDirectory)
+            {
+                DirectoryInfo dir = new DirectoryInfo(recent.Path);
+                entry.TypeName = "File folder";
+                entry.LastWriteTime = dir.LastWriteTime;
+                entry.HasDate = true;
+            }
+            else
+            {
+                FileInfo file = new FileInfo(recent.Path);
+                entry.TypeName = string.IsNullOrEmpty(file.Extension) ? "File" : file.Extension.TrimStart('.').ToUpperInvariant() + " File";
+                entry.Length = file.Exists ? file.Length : 0;
+                entry.HasSize = file.Exists;
+                entry.LastWriteTime = file.Exists ? file.LastWriteTime : DateTime.MinValue;
+                entry.HasDate = file.Exists;
+            }
+        }
+        catch
+        {
+        }
+        return entry;
+    }
+
+    private bool HasMenuPath()
+    {
+        return _menuEntry != null && !string.IsNullOrEmpty(_menuEntry.FullPath);
+    }
+
+    private void Status(string text)
+    {
+        _session.ShowStatus(text);
+    }
+
+    private void RefreshAfterChange()
+    {
+        _session.NotifyRecentMenuClosed();
+    }
+
+    private void OpenMenuWith()
+    {
+        if (!HasMenuPath() || _menuEntry.IsDirectory)
+            return;
+        if (!ShellFileOps.OpenWith(_menuEntry.FullPath))
+            Status("Could not open Open with dialog");
+        else
+            RecentSource.NotifyAccess(_menuEntry.FullPath);
+    }
+
+    private void OpenMenuIn(string appId)
+    {
+        if (!HasMenuPath())
+            return;
+        if (!OpenInCatalog.LaunchById(appId, _menuEntry.FullPath))
+            Status("Could not open with " + appId);
+        else
+            Status("Opened with " + appId);
+    }
+
+    private void PinMenuFolder()
+    {
+        if (!HasMenuPath() || !_menuEntry.IsDirectory)
+            return;
+        if (_session.IsPathPinned(_menuEntry.FullPath))
+        {
+            _session.OnUnpinPath(_menuEntry.FullPath);
+            Status("Unpinned");
+        }
+        else if (_session.PinFolderPath(_menuEntry.FullPath))
+            Status("Pinned " + _menuEntry.Name);
+        else
+            Status("Could not pin");
+    }
+
+    private void ClipboardMenu(bool cut)
+    {
+        if (!HasMenuPath())
+            return;
+        if (ShellClipboard.SetFiles(new string[] { _menuEntry.FullPath }, cut))
+            Status(cut ? "Cut to clipboard" : "Copied to clipboard");
+        else
+            Status("Clipboard failed");
+    }
+
+    private void PasteMenu()
+    {
+        if (!HasMenuPath())
+            return;
+        string folder = _menuEntry.IsDirectory ? _menuEntry.FullPath : Path.GetDirectoryName(_menuEntry.FullPath);
+        if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
+        {
+            Status("Cannot paste here");
+            return;
+        }
+        string status;
+        if (ShellClipboard.PasteInto(folder, out status))
+        {
+            Status(status ?? "Pasted");
+            RefreshAfterChange();
+        }
+        else
+            Status(status ?? "Paste failed");
+    }
+
+    private void CopyMenuPath()
+    {
+        if (!HasMenuPath())
+            return;
+        try
+        {
+            Clipboard.SetText(_menuEntry.FullPath);
+            Status("Path copied");
         }
         catch
         {
         }
     }
 
-    private void CopyPathMenu()
+    private void CopyMenuName()
     {
-        if (_menuIndex < 0 || _menuIndex >= _rows.Count || _rows[_menuIndex].IsSection)
+        if (!HasMenuPath())
             return;
+        string name = Path.GetFileName(_menuEntry.FullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (string.IsNullOrEmpty(name))
+            name = _menuEntry.Name;
         try
         {
-            Clipboard.SetText(_rows[_menuIndex].Entry.Path ?? "");
+            Clipboard.SetText(name ?? "");
+            Status("Name copied");
         }
         catch
         {
         }
+    }
+
+    private void CopyMenuPathQuoted()
+    {
+        if (!HasMenuPath())
+            return;
+        try
+        {
+            Clipboard.SetText("\"" + _menuEntry.FullPath + "\"");
+            Status("Copied quoted path");
+        }
+        catch (Exception ex)
+        {
+            Status(ex.Message);
+        }
+    }
+
+    private void CopyMenuHash()
+    {
+        if (!HasMenuPath() || _menuEntry.IsDirectory)
+            return;
+        string error;
+        string hash = ShellFileOps.Sha256Hex(_menuEntry.FullPath, out error);
+        if (hash == null)
+        {
+            Status("Hash failed: " + (error ?? "unknown error"));
+            return;
+        }
+        try
+        {
+            Clipboard.SetText(hash);
+            Status("Copied SHA-256");
+        }
+        catch (Exception ex)
+        {
+            Status(ex.Message);
+        }
+    }
+
+    private void RenameMenu()
+    {
+        if (!HasMenuPath())
+            return;
+        string newName = NamePromptForm.Ask(this, "Rename", "New name:", _menuEntry.Name);
+        if (string.IsNullOrEmpty(newName) || string.Equals(newName, _menuEntry.Name, StringComparison.Ordinal))
+            return;
+        string error;
+        string dest = ShellFileOps.Rename(_menuEntry.FullPath, newName, out error);
+        if (dest == null)
+        {
+            Status("Rename failed: " + (error ?? "unknown error"));
+            return;
+        }
+        Status("Renamed to " + Path.GetFileName(dest));
+        RefreshAfterChange();
+    }
+
+    private void DeleteMenu()
+    {
+        if (!HasMenuPath())
+            return;
+        string kind = _menuEntry.IsDirectory ? "folder" : "file";
+        DialogResult answer = MessageBox.Show(
+            this,
+            "Send this " + kind + " to the Recycle Bin?\n\n" + _menuEntry.FullPath,
+            "QuickBrowse",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Warning,
+            MessageBoxDefaultButton.Button2);
+        if (answer != DialogResult.Yes)
+            return;
+        if (ShellFileOps.SendToRecycleBin(Handle, new string[] { _menuEntry.FullPath }))
+        {
+            Status("Moved to Recycle Bin: " + _menuEntry.Name);
+            RefreshAfterChange();
+        }
+        else
+            Status("Could not delete");
+    }
+
+    private void DuplicateMenu()
+    {
+        if (!HasMenuPath())
+            return;
+        string error;
+        string dest = ShellFileOps.Duplicate(_menuEntry.FullPath, out error);
+        if (dest == null)
+        {
+            Status("Duplicate failed: " + (error ?? "unknown error"));
+            return;
+        }
+        Status("Duplicated " + Path.GetFileName(dest));
+        RefreshAfterChange();
+    }
+
+    private void ShortcutMenu()
+    {
+        if (!HasMenuPath())
+            return;
+        string error;
+        string lnk = ShellFileOps.CreateShortcut(_menuEntry.FullPath, out error);
+        if (lnk == null)
+        {
+            Status("Shortcut failed: " + (error ?? "unknown error"));
+            return;
+        }
+        Status("Created " + Path.GetFileName(lnk));
+        RefreshAfterChange();
+    }
+
+    private void RunMenuAsAdmin()
+    {
+        if (!HasMenuPath() || _menuEntry.IsDirectory)
+            return;
+        if (!ShellFileOps.RunAsAdministrator(_menuEntry.FullPath))
+            Status("Could not elevate");
+        else
+            Status("Started elevated");
+    }
+
+    private void ShowMenuInExplorer()
+    {
+        if (!HasMenuPath())
+            return;
+        try
+        {
+            Process.Start("explorer.exe", "/select,\"" + _menuEntry.FullPath + "\"");
+        }
+        catch (Exception ex)
+        {
+            Status(ex.Message);
+        }
+    }
+
+    private void ShowMenuProperties()
+    {
+        if (!HasMenuPath())
+            return;
+        if (!ShellFileOps.ShowProperties(Handle, _menuEntry.FullPath))
+            Status("Could not open Properties");
+    }
+
+    private void SendToMenu(string destId)
+    {
+        if (!HasMenuPath())
+            return;
+        string error;
+        string dest = SendToCatalog.CopyTo(destId, _menuEntry.FullPath, out error);
+        if (dest == null)
+            Status("Send to failed: " + (error ?? "unknown error"));
+        else
+            Status("Sent to " + destId + ": " + Path.GetFileName(dest));
+    }
+
+    private void CompressMenu(string kindName)
+    {
+        if (!HasMenuPath())
+            return;
+        ArchiveProviderKind kind;
+        if (!TryParseArchiveKind(kindName, out kind))
+        {
+            Status("Unknown archive tool");
+            return;
+        }
+        if (kind == ArchiveProviderKind.ZipManaged)
+        {
+            string error;
+            string zip = ZipOps.Compress(_menuEntry.FullPath, out error);
+            if (zip == null)
+                Status("Compress failed: " + (error ?? "unknown error"));
+            else
+            {
+                Status("Created " + Path.GetFileName(zip));
+                RefreshAfterChange();
+            }
+            return;
+        }
+        ArchiveProvider provider = FindArchiveProvider(kind);
+        if (provider == null)
+        {
+            Status("Archive tool not found");
+            return;
+        }
+        string dest = ArchiveCatalog.SuggestZipPath(_menuEntry.FullPath);
+        if (string.IsNullOrEmpty(dest))
+        {
+            Status("Could not choose archive path");
+            return;
+        }
+        string args = ArchiveCatalog.CompressArgs(kind, _menuEntry.FullPath, dest);
+        string runError;
+        if (!ArchiveCatalog.Run(provider, args, out runError))
+            Status("Compress failed: " + (runError ?? "unknown error"));
+        else
+            Status("Compressing with " + provider.Title + "…");
+    }
+
+    private void ExtractMenu(string kindName, string mode)
+    {
+        if (!HasMenuPath() || !ArchiveCatalog.IsArchivePath(_menuEntry.FullPath))
+            return;
+        ArchiveProviderKind kind;
+        if (!TryParseArchiveKind(kindName, out kind))
+        {
+            Status("Unknown archive tool");
+            return;
+        }
+        if (kind == ArchiveProviderKind.ZipManaged)
+        {
+            if (!ZipOps.IsZipPath(_menuEntry.FullPath))
+            {
+                Status("Built-in extract supports ZIP only");
+                return;
+            }
+            string error;
+            string folder = ZipOps.ExtractAll(_menuEntry.FullPath, out error);
+            if (folder == null)
+                Status("Extract failed: " + (error ?? "unknown error"));
+            else
+            {
+                Status("Extracted to " + Path.GetFileName(folder));
+                RefreshAfterChange();
+            }
+            return;
+        }
+        ArchiveProvider provider = FindArchiveProvider(kind);
+        if (provider == null)
+        {
+            Status("Archive tool not found");
+            return;
+        }
+        string args;
+        if (string.Equals(mode, "here", StringComparison.OrdinalIgnoreCase))
+            args = ArchiveCatalog.ExtractHereArgs(kind, _menuEntry.FullPath);
+        else
+        {
+            string destFolder = ArchiveCatalog.SuggestExtractFolder(_menuEntry.FullPath);
+            if (string.IsNullOrEmpty(destFolder))
+            {
+                Status("Could not choose extract folder");
+                return;
+            }
+            try { Directory.CreateDirectory(destFolder); }
+            catch { }
+            args = ArchiveCatalog.ExtractToFolderArgs(kind, _menuEntry.FullPath, destFolder);
+        }
+        string runError;
+        if (!ArchiveCatalog.Run(provider, args, out runError))
+            Status("Extract failed: " + (runError ?? "unknown error"));
+        else
+            Status("Extracting with " + provider.Title + "…");
+    }
+
+    private void TerminalMenu(string kind)
+    {
+        if (!HasMenuPath())
+            return;
+        string folder = _menuEntry.IsDirectory ? _menuEntry.FullPath : Path.GetDirectoryName(_menuEntry.FullPath);
+        if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
+        {
+            Status("No folder for Terminal");
+            return;
+        }
+        if (!ShellFileOps.OpenTerminalHere(folder, kind))
+            Status("Could not open Terminal");
+        else
+            Status("Opened Terminal");
+    }
+
+    private static bool TryParseArchiveKind(string name, out ArchiveProviderKind kind)
+    {
+        kind = ArchiveProviderKind.ZipManaged;
+        if (string.IsNullOrEmpty(name))
+            return false;
+        try
+        {
+            kind = (ArchiveProviderKind)Enum.Parse(typeof(ArchiveProviderKind), name, true);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static ArchiveProvider FindArchiveProvider(ArchiveProviderKind kind)
+    {
+        IList<ArchiveProvider> all = ArchiveCatalog.DetectedProviders();
+        for (int i = 0; i < all.Count; i++)
+        {
+            if (all[i].Kind == kind)
+                return all[i];
+        }
+        return null;
     }
 
     private int HitIndex(Point pt)

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Threading;
 using System.Windows.Forms;
 
 /// <summary>
@@ -38,6 +39,7 @@ internal sealed class ShellHost : ApplicationContext
     private bool _syncing;
     private bool _shown;
     private int _recentRefreshTick;
+    private int _recentLoadGen;
     private int _lastPointerOnUsTick;
     private bool _placedShow;
     private bool _placedTopmost;
@@ -88,6 +90,7 @@ internal sealed class ShellHost : ApplicationContext
         Place(false, false);
         LayoutChrome();
         AppIdResolver.EnsureShortcutIndexAsync();
+        WarmRecentCache();
     }
 
     public RailForm Rail { get { return _rail; } }
@@ -115,10 +118,13 @@ internal sealed class ShellHost : ApplicationContext
     public void OnRecentClicked()
     {
         _session.ToggleRecent();
-        if (_session.RecentFlyoutOpen)
-            RefreshRecentFlyout(true);
         ApplySessionToChrome();
         SetPaneVisible(_session.PaneOpen);
+        if (_session.RecentFlyoutOpen)
+        {
+            _recent.Remeasure();
+            RefreshRecentFlyout(true);
+        }
         Place(_shown, true);
     }
 
@@ -259,6 +265,12 @@ internal sealed class ShellHost : ApplicationContext
         return _pins.Contains(path);
     }
 
+    public void ShowStatus(string text)
+    {
+        if (_pane != null && !_pane.IsDisposed)
+            _pane.ShowStatus(text);
+    }
+
     public void ClosePane()
     {
         _session.ClosePane();
@@ -348,8 +360,6 @@ internal sealed class ShellHost : ApplicationContext
         }
 
         string activePath = _session.ActiveKind == PinSessionActive.Pin ? _session.ActivePath : null;
-        if (_session.RecentFlyoutOpen)
-            RefreshRecentFlyout(false);
         if (_session.PinsFlyoutOpen)
         {
             _flyout.SetEntries(_pins.List(), activePath);
@@ -358,16 +368,99 @@ internal sealed class ShellHost : ApplicationContext
         _pane.SyncPinChrome();
     }
 
+    public void NotifyRecentMenuClosed()
+    {
+        if (_session.RecentFlyoutOpen)
+            RefreshRecentFlyout(true);
+    }
+
+    private bool RecentChromeBusy()
+    {
+        if (_recent == null || _recent.IsDisposed)
+            return false;
+        if (_recent.IsContextMenuOpen)
+            return true;
+        Form active = Form.ActiveForm;
+        if (active == null || active == _recent)
+            return false;
+        return active.Owner == _recent;
+    }
+
+    private void WarmRecentCache()
+    {
+        RecentSource.LoadAsync(RecentSource.DefaultCap, delegate(IList<RecentEntry> list)
+        {
+            PrefetchRecentIcons(list);
+        });
+    }
+
     private void RefreshRecentFlyout(bool force)
     {
         int now = Environment.TickCount;
         if (!force && (now - _recentRefreshTick) < RecentRefreshMs && _recentRefreshTick != 0)
             return;
         _recentRefreshTick = now;
-        IList<RecentEntry> list = RecentSource.Load(RecentSource.DefaultCap);
+        BindRecentSnapshot();
+        StartRecentLoad();
+    }
+
+    private void BindRecentSnapshot()
+    {
         string active = _session.ActiveKind == PinSessionActive.Pin ? _session.ActivePath : null;
-        _recent.SetEntries(list, active);
+        if (RecentSource.HasSnapshot())
+        {
+            _recent.SetLoading(false);
+            _recent.SetEntries(RecentSource.CachedList(RecentSource.DefaultCap), active);
+        }
+        else
+        {
+            _recent.SetEntries(new List<RecentEntry>(), active);
+            _recent.SetLoading(true);
+        }
         _recent.Remeasure();
+    }
+
+    private void StartRecentLoad()
+    {
+        int gen = Interlocked.Increment(ref _recentLoadGen);
+        RecentSource.LoadAsync(RecentSource.DefaultCap, delegate(IList<RecentEntry> list)
+        {
+            PrefetchRecentIcons(list);
+            try
+            {
+                if (_rail == null || !_rail.IsHandleCreated)
+                    return;
+                _rail.BeginInvoke(new Action(delegate
+                {
+                    if (gen != _recentLoadGen)
+                        return;
+                    if (!_session.RecentFlyoutOpen)
+                        return;
+                    string active = _session.ActiveKind == PinSessionActive.Pin ? _session.ActivePath : null;
+                    _recent.SetLoading(false);
+                    _recent.SetEntries(list, active);
+                    _recent.Remeasure();
+                    Place(_shown, true);
+                }));
+            }
+            catch
+            {
+            }
+        });
+    }
+
+    private static void PrefetchRecentIcons(IList<RecentEntry> list)
+    {
+        if (list == null)
+            return;
+        for (int i = 0; i < list.Count; i++)
+        {
+            RecentEntry e = list[i];
+            if (e == null || string.IsNullOrEmpty(e.Path))
+                continue;
+            try { IconCache.GetForPath(e.Path, e.IsDirectory, false); }
+            catch { }
+        }
     }
 
     private void ResetToDefault()
@@ -397,7 +490,7 @@ internal sealed class ShellHost : ApplicationContext
             // QuickView PanelForm.MouseTick — bounds / edge bridge / popups only; pull while
             // parked is PointerInEdge inside Decide (no EdgeSensor window).
             Point pt = Control.MousePosition;
-            Rectangle screen = Screen.PrimaryScreen.Bounds;
+            Rectangle screen = DisplayScale.BoundsFor(_rail);
             bool inside = _shown && _rail.Bounds.Contains(pt);
             bool onPane = _shown && _session.PaneOpen && _pane.Opacity > 0.05
                 && _pane.Left > -10000 && _pane.Bounds.Contains(pt);
@@ -419,6 +512,13 @@ internal sealed class ShellHost : ApplicationContext
                 && unchecked(now - _lastPointerOnUsTick) < ChromeLeaveGraceMs;
             bool pointerOnUs = hit || inGrace;
             bool pressing = (Control.MouseButtons & MouseButtons.Left) == MouseButtons.Left && pointerOnUs;
+
+            if (RecentChromeBusy())
+            {
+                _lastPointerOnUsTick = Environment.TickCount;
+                Place(true, true);
+                return;
+            }
 
             ShellView view = ShellChrome.Decide(ShellEdge.Left, pointerOnUs, pressing, false);
             if (view == ShellView.Park)
@@ -501,9 +601,10 @@ internal sealed class ShellHost : ApplicationContext
         if (cell.RowHeight <= 0)
             cell = ChromeLayout.MeasureRailCell(dpi, fit, null);
         int railH = ChromeLayout.RailHeightPx(cell, _rail.RowCount, dpi, fit);
-        Rectangle railHome = ChromeLayout.RailHome(dpi, fit, railW, railH);
-        Rectangle paneHome = ChromeLayout.PaneHome(dpi, fit, railHome);
-        Rectangle screen = Screen.PrimaryScreen.Bounds;
+        Rectangle work = DisplayScale.WorkAreaFor(_rail);
+        Rectangle screen = DisplayScale.BoundsFor(_rail);
+        Rectangle railHome = ChromeLayout.RailHome(dpi, fit, railW, railH, work);
+        Rectangle paneHome = ChromeLayout.PaneHome(dpi, fit, railHome, work);
 
         int railLeft = show ? railHome.Left : Offscreen;
         int railTop = railHome.Top;
@@ -565,11 +666,11 @@ internal sealed class ShellHost : ApplicationContext
             int fw = _flyout.Width > 0 ? _flyout.Width : DisplayScale.Px(ChromeLayout.PinsFlyoutWidthDip, dpi, fit);
             int fh = _flyout.DesiredHeight();
             int fx = railLeft + railHome.Width + gap;
-            int fy = Math.Max(railTop, screen.Top + topClear);
-            if (fy + fh > screen.Bottom - edgeClear)
-                fy = Math.Max(screen.Top + topClear, screen.Bottom - fh - edgeClear);
-            if (fx + fw > screen.Right - edgeClear)
-                fx = Math.Max(railLeft + railHome.Width + gap, screen.Right - fw - edgeClear);
+            int fy = Math.Max(railTop, work.Top + topClear);
+            if (fy + fh > work.Bottom - edgeClear)
+                fy = Math.Max(work.Top + topClear, work.Bottom - fh - edgeClear);
+            if (fx + fw > work.Right - edgeClear)
+                fx = Math.Max(railLeft + railHome.Width + gap, work.Right - fw - edgeClear);
             Rectangle wantFly = new Rectangle(fx, fy, fw, fh);
             if (_flyout.Bounds != wantFly)
                 _flyout.Bounds = wantFly;
@@ -592,11 +693,11 @@ internal sealed class ShellHost : ApplicationContext
             int fw = _recent.Width > 0 ? _recent.Width : DisplayScale.Px(ChromeLayout.RecentFlyoutWidthDip, dpi, fit);
             int fh = _recent.DesiredHeight();
             int fx = railLeft + railHome.Width + gap;
-            int fy = Math.Max(railTop, screen.Top + topClear);
-            if (fy + fh > screen.Bottom - edgeClear)
-                fy = Math.Max(screen.Top + topClear, screen.Bottom - fh - edgeClear);
-            if (fx + fw > screen.Right - edgeClear)
-                fx = Math.Max(railLeft + railHome.Width + gap, screen.Right - fw - edgeClear);
+            int fy = Math.Max(railTop, work.Top + topClear);
+            if (fy + fh > work.Bottom - edgeClear)
+                fy = Math.Max(work.Top + topClear, work.Bottom - fh - edgeClear);
+            if (fx + fw > work.Right - edgeClear)
+                fx = Math.Max(railLeft + railHome.Width + gap, work.Right - fw - edgeClear);
             Rectangle wantRecent = new Rectangle(fx, fy, fw, fh);
             if (_recent.Bounds != wantRecent)
                 _recent.Bounds = wantRecent;

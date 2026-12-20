@@ -21,6 +21,10 @@ internal static class RecentSourceTests
         DefaultCapRaised();
         NormalizeForNotifyGuards();
         NotifyAccessForAppNoOps();
+        CacheReusesUnchangedStamp();
+        CacheReresolvesChangedStamp();
+        CacheDropsDeletedLnk();
+        CacheStopsAfterCapNewestFirst();
 
         if (_failed != 0)
             Environment.Exit(1);
@@ -168,6 +172,108 @@ internal static class RecentSourceTests
         RecentSource.NotifyFileAccess(null);
         RecentSource.NotifyFileOpenedWith(null, @"C:\Windows\explorer.exe");
         Expect(true, "notify no-ops");
+    }
+
+    private static void CacheReusesUnchangedStamp()
+    {
+        RecentScanCache cache = new RecentScanCache();
+        DateTime stamp = DateTime.UtcNow;
+        List<RecentLnkStamp> stamps = new List<RecentLnkStamp>();
+        stamps.Add(Stamp(@"C:\Recent\a.lnk", stamp));
+        Dictionary<string, string> map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        map[@"C:\Recent\a.lnk"] = @"C:\Docs\a.txt";
+        int resolves = 0;
+        RecentResolveFn resolve = delegate(string lnk)
+        {
+            resolves++;
+            string t;
+            return map.TryGetValue(lnk, out t) ? t : null;
+        };
+        RecentExistsFn yes = delegate { return true; };
+        RecentExistsFn no = delegate { return false; };
+        IList<RecentEntry> first = cache.Build(stamps, 36, resolve, no, yes);
+        Expect(first.Count == 1, "cache first count");
+        Expect(resolves == 1, "cache first resolve");
+        IList<RecentEntry> second = cache.Build(stamps, 36, resolve, no, yes);
+        Expect(second.Count == 1, "cache reuse count");
+        Expect(resolves == 1, "unchanged stamp skips resolve");
+        Expect(cache.ResolveCalls == 1, "resolve calls stay 1");
+    }
+
+    private static void CacheReresolvesChangedStamp()
+    {
+        RecentScanCache cache = new RecentScanCache();
+        DateTime stamp = DateTime.UtcNow;
+        List<RecentLnkStamp> stamps = new List<RecentLnkStamp>();
+        stamps.Add(Stamp(@"C:\Recent\a.lnk", stamp));
+        string target = @"C:\Docs\old.txt";
+        int resolves = 0;
+        RecentResolveFn resolve = delegate
+        {
+            resolves++;
+            return target;
+        };
+        RecentExistsFn yes = delegate { return true; };
+        RecentExistsFn no = delegate { return false; };
+        cache.Build(stamps, 36, resolve, no, yes);
+        target = @"C:\Docs\new.txt";
+        stamps[0].StampUtc = stamp.AddMinutes(1);
+        IList<RecentEntry> next = cache.Build(stamps, 36, resolve, no, yes);
+        Expect(resolves == 2, "changed stamp resolves again");
+        Expect(next.Count == 1 && next[0].Path.EndsWith("new.txt", StringComparison.OrdinalIgnoreCase), "changed target");
+    }
+
+    private static void CacheDropsDeletedLnk()
+    {
+        RecentScanCache cache = new RecentScanCache();
+        DateTime stamp = DateTime.UtcNow;
+        List<RecentLnkStamp> stamps = new List<RecentLnkStamp>();
+        stamps.Add(Stamp(@"C:\Recent\a.lnk", stamp));
+        stamps.Add(Stamp(@"C:\Recent\b.lnk", stamp.AddMinutes(-1)));
+        RecentResolveFn resolve = delegate(string lnk)
+        {
+            if (lnk.EndsWith("a.lnk", StringComparison.OrdinalIgnoreCase))
+                return @"C:\Docs\a.txt";
+            return @"C:\Docs\b.txt";
+        };
+        RecentExistsFn yes = delegate { return true; };
+        RecentExistsFn no = delegate { return false; };
+        IList<RecentEntry> first = cache.Build(stamps, 36, resolve, no, yes);
+        Expect(first.Count == 2, "two recents");
+        stamps.RemoveAt(1);
+        IList<RecentEntry> second = cache.Build(stamps, 36, resolve, no, yes);
+        Expect(second.Count == 1, "deleted lnk dropped");
+        Expect(second[0].Path.EndsWith("a.txt", StringComparison.OrdinalIgnoreCase), "remaining a");
+    }
+
+    private static void CacheStopsAfterCapNewestFirst()
+    {
+        RecentScanCache cache = new RecentScanCache();
+        DateTime stamp = DateTime.UtcNow;
+        List<RecentLnkStamp> stamps = new List<RecentLnkStamp>();
+        for (int i = 0; i < 10; i++)
+            stamps.Add(Stamp(@"C:\Recent\item" + i + ".lnk", stamp.AddMinutes(-i)));
+        int resolves = 0;
+        RecentResolveFn resolve = delegate(string lnk)
+        {
+            resolves++;
+            string name = System.IO.Path.GetFileNameWithoutExtension(lnk);
+            return @"C:\Docs\" + name + ".txt";
+        };
+        RecentExistsFn yes = delegate { return true; };
+        RecentExistsFn no = delegate { return false; };
+        IList<RecentEntry> list = cache.Build(stamps, 3, resolve, no, yes);
+        Expect(list.Count == 3, "cap 3");
+        Expect(resolves == 3, "newest-first stops after cap");
+        Expect(list[0].Path.EndsWith("item0.txt", StringComparison.OrdinalIgnoreCase), "newest kept");
+    }
+
+    private static RecentLnkStamp Stamp(string lnk, DateTime utc)
+    {
+        RecentLnkStamp s = new RecentLnkStamp();
+        s.LnkPath = lnk;
+        s.StampUtc = utc;
+        return s;
     }
 
     private static RecentEntry Entry(string path, bool dir, DateTime utc)

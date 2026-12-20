@@ -15,6 +15,8 @@ internal static class DirectoryModelTests
         ColumnSortSize();
         FormatBytesAndMeta();
         HiddenSkipMatrix();
+        ListingCacheRoundTrip();
+        ListingCacheSameIdentity();
         if (_failed != 0)
             Environment.Exit(1);
         Console.WriteLine("DirectoryModelTests OK");
@@ -95,6 +97,40 @@ internal static class DirectoryModelTests
         Expect(DirectoryModel.FormatDate(file).Length > 0, "format date");
         DirEntry folder = Dir("d");
         Expect(DirectoryModel.FormatSize(folder) == "", "folder size blank");
+    }
+
+    private static void ListingCacheRoundTrip()
+    {
+        ListingCache.Clear();
+        DirectoryListing listing = new DirectoryListing();
+        listing.Path = @"C:\CacheTest";
+        listing.Entries = new List<DirEntry>();
+        listing.Entries.Add(File("a.txt"));
+        string key = ListingCache.MakeKey(false, listing.Path, false);
+        ListingCache.Store(key, new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc), listing);
+        DirectoryListing got;
+        DateTime stamp;
+        Expect(ListingCache.TryGet(key, out got, out stamp), "cache hit");
+        Expect(got != null && got.Entries.Count == 1, "cache entries");
+        Expect(stamp.Year == 2026, "cache stamp");
+        listing.Entries[0].Name = "mutated";
+        DirectoryListing again;
+        ListingCache.TryGet(key, out again, out stamp);
+        Expect(again.Entries[0].Name == "a.txt", "cache clone isolates mutation");
+        ListingCache.Clear();
+    }
+
+    private static void ListingCacheSameIdentity()
+    {
+        DirectoryListing a = new DirectoryListing();
+        a.Path = @"C:\X";
+        a.Entries = new List<DirEntry>();
+        a.Entries.Add(File("a.txt"));
+        DirectoryListing b = ListingCache.Clone(a);
+        Expect(ListingCache.SameListing(a, b), "clone same");
+        b.Entries[0].Length = 99;
+        Expect(!ListingCache.SameListing(a, b), "size change differs");
+        Expect(ListingCache.MakeKey(true, null, false) != ListingCache.MakeKey(true, null, true), "hidden key differs");
     }
 
     private static DirEntry Dir(string name)

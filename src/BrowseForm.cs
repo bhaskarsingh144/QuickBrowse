@@ -65,6 +65,9 @@ internal sealed class BrowseForm : Form
     private string _currentPath;
     private bool _thisPc;
     private int _loadGen;
+    private int _iconGen;
+    private string _shownListingKey;
+    private DirectoryListing _shownListing;
     private Font _uiFont;
     private Font _tileFont;
     private Font _metaFont;
@@ -583,7 +586,7 @@ internal sealed class BrowseForm : Form
         }
         if (_dpi < 96f)
             _dpi = 96f;
-        DisplayProfile profile = DisplayScale.Measure(_dpi);
+        DisplayProfile profile = DisplayScale.Measure(_dpi, DisplayScale.BoundsFor(this));
         _dpi = profile.Dpi;
         _fit = profile.Fit;
         float textFit = profile.TextFit < 0.8f ? 0.8f : profile.TextFit;
@@ -882,7 +885,7 @@ internal sealed class BrowseForm : Form
         int gap = Px(8);
         int group = Px(16);
         int btnH = Px(ChromeLayout.PaneChromeBtnDip);
-        int btnW = Px(ChromeLayout.PaneChromeBtnWidthDip);
+        int btnW = ChromeLayout.PaneOrganizeBtnWidthPx(Width, _dpi, _fit);
         int viewW = Px(ChromeLayout.PaneViewDropWidthDip);
         int pathH = Px(ChromeLayout.PanePathHeightDip);
         int filterIdeal = Px(ChromeLayout.PaneFilterSlotDip);
@@ -949,7 +952,9 @@ internal sealed class BrowseForm : Form
 
         int viewLeft = Width - edge - viewW;
         if (_pinBtn.Right + gap > viewLeft)
-            viewLeft = Math.Min(Width - edge - viewW, _pinBtn.Right + gap);
+            viewLeft = _pinBtn.Right + gap;
+        if (viewLeft + viewW > Width - edge)
+            viewLeft = Math.Max(edge, Width - edge - viewW);
         _viewBtn.SetBounds(viewLeft, y2, viewW, btnH);
 
         _pathHost.Invalidate();
@@ -1825,37 +1830,64 @@ internal sealed class BrowseForm : Form
     private void LoadListingAsync(bool thisPc, string path)
     {
         int gen = Interlocked.Increment(ref _loadGen);
-        _listingLoading = true;
         _listingError = null;
-        if (string.IsNullOrEmpty(_statusSticky) || _statusStickyGen != gen)
-            _status.Text = "Loading…";
-        ClearListAndImages();
-        _entries.Clear();
-        SyncListOverlay();
-        SyncActionButtons();
-
         bool showHidden = _showHidden;
+        string key = ListingCache.MakeKey(thisPc, path, showHidden);
+
+        DirectoryListing cached;
+        DateTime cachedStamp;
+        bool hit = ListingCache.TryGet(key, out cached, out cachedStamp);
+        if (hit)
+        {
+            _listingLoading = false;
+            ApplyListing(cached, false);
+        }
+        else
+        {
+            _listingLoading = true;
+            if (string.IsNullOrEmpty(_statusSticky) || _statusStickyGen != gen)
+                _status.Text = "Loading…";
+            SyncListOverlay();
+            SyncActionButtons();
+        }
+
         ThreadPool.QueueUserWorkItem(delegate
         {
             DirectoryListing listing = thisPc
                 ? DirectoryModel.ListThisPc()
                 : DirectoryModel.ListPath(path, showHidden);
+            DateTime freshStamp = ListingCache.FolderStamp(thisPc, path);
+            ListingCache.Store(key, freshStamp, listing);
             BeginInvoke(new Action(delegate
             {
                 if (gen != _loadGen)
                     return;
-                ApplyListing(listing);
+                if (hit && ListingCache.SameListing(cached, listing)
+                    && string.Equals(_shownListingKey, key, StringComparison.OrdinalIgnoreCase))
+                {
+                    _listingLoading = false;
+                    FinishListingStatus(listing != null ? listing.Error : null);
+                    SyncListOverlay();
+                    return;
+                }
+                ApplyListing(listing, true);
             }));
         });
     }
 
     private void ApplyListing(DirectoryListing listing)
     {
+        ApplyListing(listing, true);
+    }
+
+    private void ApplyListing(DirectoryListing listing, bool fromRefresh)
+    {
         _listingLoading = false;
         _entries.Clear();
         if (listing == null)
         {
             _listingError = "Nothing to show.";
+            _shownListing = null;
             RebuildItemsFromCache();
             FinishListingStatus(_listingError);
             SyncListOverlay();
@@ -1868,6 +1900,7 @@ internal sealed class BrowseForm : Form
         if (!string.IsNullOrEmpty(listing.Error))
         {
             _listingError = listing.Error;
+            _shownListing = ListingCache.Clone(listing);
             RebuildItemsFromCache();
             FinishListingStatus(listing.Error);
             SyncListOverlay();
@@ -1882,8 +1915,13 @@ internal sealed class BrowseForm : Form
         for (int i = 0; i < entries.Count; i++)
             _entries.Add(entries[i]);
         SortCachedEntries();
+        _shownListing = ListingCache.Clone(listing);
+        _shownListingKey = ListingCache.MakeKey(_thisPc, _currentPath, _showHidden);
         RebuildItemsFromCache();
-        FinishListingStatus(null);
+        if (fromRefresh || string.IsNullOrEmpty(_status.Text) || _status.Text == "Loading…")
+            FinishListingStatus(null);
+        else
+            FinishListingStatus(null);
         SyncListOverlay();
         ApplyPendingNavRestore();
         ApplyPendingFocus();
@@ -2029,50 +2067,40 @@ internal sealed class BrowseForm : Form
         _list.EndUpdate();
     }
 
+    private bool NeedsLargeIcons()
+    {
+        return UsesLargeGrid() || _viewMode == BrowseViewMode.Content || _viewMode == BrowseViewMode.Tiles;
+    }
+
     private void RebuildItemsFromCache()
     {
+        int iconGen = Interlocked.Increment(ref _iconGen);
         ClearListAndImages();
         _list.BeginUpdate();
 
-        bool useLarge = UsesLargeGrid() || _viewMode == BrowseViewMode.Content || _viewMode == BrowseViewMode.Tiles;
+        bool useLarge = NeedsLargeIcons();
         Size smallSz = _smallImages.ImageSize;
         Size largeSz = _largeImages.ImageSize;
 
         string filter = _filterText ?? "";
+        List<DirEntry> visible = new List<DirEntry>();
+        List<string> keys = new List<string>();
         for (int i = 0; i < _entries.Count; i++)
         {
             DirEntry entry = _entries[i];
             if (!PassesFilter(entry, filter))
                 continue;
             string key = i.ToString();
-            Bitmap small = IconCache.FitCentered(
-                IconCache.GetOwned(entry.FullPath, entry.IsDirectory, false),
-                smallSz.Width,
-                smallSz.Height);
-            Bitmap large = IconCache.FitCentered(
-                IconCache.GetOwned(entry.FullPath, entry.IsDirectory, true),
-                largeSz.Width,
-                largeSz.Height);
-            if (small != null)
-                _smallImages.Images.Add(key, small);
-            if (large != null)
-                _largeImages.Images.Add(key, large);
+            visible.Add(entry);
+            keys.Add(key);
 
             ListViewItem item = new ListViewItem(entry.Name ?? "");
             item.Tag = entry;
+            item.Name = key;
             item.ToolTipText = BuildItemTip(entry);
             item.SubItems.Add(DirectoryModel.FormatDate(entry));
             item.SubItems.Add(entry.TypeName ?? "");
             item.SubItems.Add(DirectoryModel.FormatSize(entry));
-            if (useLarge)
-            {
-                if (large != null)
-                    item.ImageKey = key;
-            }
-            else if (small != null)
-            {
-                item.ImageKey = key;
-            }
             _list.Items.Add(item);
         }
 
@@ -2081,6 +2109,110 @@ internal sealed class BrowseForm : Form
         LayoutDetailColumns();
         if (_listScrollChrome != null)
             _listScrollChrome.SyncFromList();
+
+        if (visible.Count == 0)
+            return;
+
+        int canvasW = useLarge ? largeSz.Width : smallSz.Width;
+        int canvasH = useLarge ? largeSz.Height : smallSz.Height;
+        ThreadPool.QueueUserWorkItem(delegate
+        {
+            List<Bitmap> icons = new List<Bitmap>(visible.Count);
+            for (int i = 0; i < visible.Count; i++)
+            {
+                DirEntry entry = visible[i];
+                Bitmap raw = null;
+                try
+                {
+                    if (entry != null && entry.IsDrive)
+                        raw = IconCache.GetOwned(entry.FullPath, true, useLarge);
+                    else if (entry != null)
+                        raw = IconCache.GetOwned(entry.FullPath, entry.IsDirectory, useLarge);
+                }
+                catch
+                {
+                    raw = null;
+                }
+                icons.Add(IconCache.FitCentered(raw, canvasW, canvasH));
+            }
+
+            try
+            {
+                if (!IsHandleCreated)
+                {
+                    DisposeBitmaps(icons);
+                    return;
+                }
+                BeginInvoke(new Action(delegate
+                {
+                    if (iconGen != _iconGen)
+                    {
+                        DisposeBitmaps(icons);
+                        return;
+                    }
+                    AttachIcons(keys, icons, useLarge);
+                }));
+            }
+            catch
+            {
+                DisposeBitmaps(icons);
+            }
+        });
+    }
+
+    private void AttachIcons(IList<string> keys, IList<Bitmap> icons, bool useLarge)
+    {
+        if (keys == null || icons == null)
+            return;
+        _list.BeginUpdate();
+        try
+        {
+            int n = Math.Min(keys.Count, icons.Count);
+            for (int i = 0; i < n; i++)
+            {
+                string key = keys[i];
+                Bitmap bmp = icons[i];
+                if (string.IsNullOrEmpty(key) || bmp == null)
+                    continue;
+                if (useLarge)
+                    _largeImages.Images.Add(key, bmp);
+                else
+                    _smallImages.Images.Add(key, bmp);
+                try { bmp.Dispose(); }
+                catch { }
+                if (i < _list.Items.Count && _list.Items[i].Name == key)
+                    _list.Items[i].ImageKey = key;
+                else
+                {
+                    for (int j = 0; j < _list.Items.Count; j++)
+                    {
+                        if (_list.Items[j].Name == key)
+                        {
+                            _list.Items[j].ImageKey = key;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        finally
+        {
+            _list.EndUpdate();
+        }
+        _list.Invalidate();
+    }
+
+    private static void DisposeBitmaps(IList<Bitmap> icons)
+    {
+        if (icons == null)
+            return;
+        for (int i = 0; i < icons.Count; i++)
+        {
+            if (icons[i] == null)
+                continue;
+            try { icons[i].Dispose(); }
+            catch { }
+        }
     }
 
     private static bool PassesFilter(DirEntry entry, string filter)
@@ -2449,7 +2581,8 @@ internal sealed class BrowseForm : Form
         Font titleFont = _tileFont ?? Font;
         Font metaFont = _metaFont ?? _uiFont ?? Font;
         int textTop = e.Bounds.Y + pad + icon + Px(4);
-        Rectangle nameRect = new Rectangle(e.Bounds.X + pad, textTop, Math.Max(8, e.Bounds.Width - pad * 2), (int)Math.Ceiling(titleFont.GetHeight(g)) + 2);
+        int titleLine = (int)Math.Ceiling(titleFont.GetHeight(g)) + 1;
+        Rectangle nameRect = new Rectangle(e.Bounds.X + pad, textTop, Math.Max(8, e.Bounds.Width - pad * 2), titleLine * 2);
         Color ink = selected ? UiTheme.Accent : UiTheme.Text;
         TextRenderer.DrawText(g, e.Item.Text ?? "", titleFont, nameRect, ink,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);

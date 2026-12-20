@@ -97,7 +97,7 @@ internal sealed class PinsFlyoutForm : Form
         }
         catch { _dpi = 96f; }
         if (_dpi < 96f) _dpi = 96f;
-        DisplayProfile profile = DisplayScale.Measure(_dpi);
+        DisplayProfile profile = DisplayScale.Measure(_dpi, DisplayScale.BoundsFor(this));
         _dpi = profile.Dpi;
         _fit = profile.Fit;
         float textFit = profile.TextFit < 0.8f ? 0.8f : profile.TextFit;

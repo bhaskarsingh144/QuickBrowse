@@ -26,7 +26,7 @@ internal static class IconCache
 
     private const string ThisPcParsingName = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
 
-    private const int MaxEntries = 256;
+    private const int MaxEntries = 1024;
     private static readonly Dictionary<string, Bitmap> Map = new Dictionary<string, Bitmap>(StringComparer.OrdinalIgnoreCase);
     private static readonly LinkedList<string> Lru = new LinkedList<string>();
 

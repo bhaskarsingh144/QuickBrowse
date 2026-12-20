@@ -246,6 +246,15 @@ internal sealed class BrowseContextMenu : IDisposable
         ApplyItemPadding(_bgMenu.Items, pad, vPad);
     }
 
+    public bool IsOpen
+    {
+        get
+        {
+            return (_itemMenu != null && _itemMenu.Visible)
+                || (_bgMenu != null && _bgMenu.Visible);
+        }
+    }
+
     public void ShowForItem(Control host, Point clientPt, DirEntry entry, bool isPinned, bool canPaste)
     {
         if (entry == null || host == null)

@@ -25,7 +25,7 @@ Works alongside [JumpDock](https://github.com/bhaskarsingh144/JumpDock) (top) an
 
 - Quick jumps to **This PC**, **Downloads**, **Desktop**, **Documents**, **Pictures**, and your profile folder
 - **Pins** for folders you use all the time
-- **Recent** files and folders from Windows Recent
+- **Recent** files and folders from Windows Recent; right-click for the same QuickBrowse menu as folder view
 - Stays out of the way while you work; **hover the left edge** to show it again
 
 ### Folder browsing
