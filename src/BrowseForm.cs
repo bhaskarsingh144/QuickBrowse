@@ -44,6 +44,7 @@ internal sealed class BrowseForm : Form
     private readonly ChromeToolButton _explorerBtn;
     private readonly ChromeToolButton _pinBtn;
     private readonly ChromeToolButton _viewBtn;
+    private readonly ChromeToolButton _appMenuBtn;
     private readonly ChromeToolButton _closeBtn;
     private readonly Label _status;
     private readonly ListView _list;
@@ -108,6 +109,7 @@ internal sealed class BrowseForm : Form
     private Point _tipClientPt;
     private int _crumbHot = -1;
     private ViewMenuForm _viewMenu;
+    private AppMenuForm _appMenu;
     private readonly List<PathCrumbSeg> _crumbSource = new List<PathCrumbSeg>();
     private readonly List<PathCrumbSeg> _crumbs = new List<PathCrumbSeg>();
     private readonly List<Rectangle> _crumbHits = new List<Rectangle>();
@@ -276,6 +278,10 @@ internal sealed class BrowseForm : Form
         _viewBtn.Click += delegate { ToggleViewMenu(); };
         _tips.SetToolTip(_viewBtn, "View");
 
+        _appMenuBtn = MakeIconTool();
+        _appMenuBtn.Click += delegate { ToggleAppMenu(); };
+        _tips.SetToolTip(_appMenuBtn, "App options");
+
         _closeBtn = MakeIconTool();
         _closeBtn.Click += delegate { _session.ClosePane(); };
         _tips.SetToolTip(_closeBtn, "Close");
@@ -368,6 +374,7 @@ internal sealed class BrowseForm : Form
         _ctxMenu.SendToRequested += OnSendToRequested;
 
         _chrome.Controls.Add(_closeBtn);
+        _chrome.Controls.Add(_appMenuBtn);
         _chrome.Controls.Add(_viewBtn);
         _chrome.Controls.Add(_pinBtn);
         _chrome.Controls.Add(_explorerBtn);
@@ -436,6 +443,7 @@ internal sealed class BrowseForm : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         CloseViewMenu();
+        CloseAppMenu();
         if (_multiClickFilter != null)
         {
             Application.RemoveMessageFilter(_multiClickFilter);
@@ -950,11 +958,13 @@ internal sealed class BrowseForm : Form
         _explorerBtn.SetBounds(_deleteBtn.Right + group, y2, btnW, btnH);
         _pinBtn.SetBounds(_explorerBtn.Right + orgGap, y2, btnW, btnH);
 
-        int viewLeft = Width - edge - viewW;
+        _appMenuBtn.SetBounds(Width - edge - btnW, y2, btnW, btnH);
+
+        int viewLeft = _appMenuBtn.Left - gap - viewW;
         if (_pinBtn.Right + gap > viewLeft)
             viewLeft = _pinBtn.Right + gap;
-        if (viewLeft + viewW > Width - edge)
-            viewLeft = Math.Max(edge, Width - edge - viewW);
+        if (viewLeft + viewW > _appMenuBtn.Left - gap)
+            viewLeft = Math.Max(edge, _appMenuBtn.Left - gap - viewW);
         _viewBtn.SetBounds(viewLeft, y2, viewW, btnH);
 
         _pathHost.Invalidate();
@@ -1010,6 +1020,7 @@ internal sealed class BrowseForm : Form
         AssignGlyph(_explorerBtn, ChromeIcons.Explorer(s));
         AssignGlyph(_pinBtn, ChromeIcons.Pin(s));
         AssignGlyph(_viewBtn, ViewModeGlyph(s));
+        AssignGlyph(_appMenuBtn, ChromeIcons.More(s));
         AssignGlyph(_closeBtn, ChromeIcons.Close(s));
     }
 
@@ -1052,6 +1063,7 @@ internal sealed class BrowseForm : Form
         _explorerBtn.Glyph = null;
         _pinBtn.Glyph = null;
         _viewBtn.Glyph = null;
+        _appMenuBtn.Glyph = null;
         _closeBtn.Glyph = null;
         for (int i = 0; i < _glyphOwned.Count; i++)
         {
@@ -1254,6 +1266,75 @@ internal sealed class BrowseForm : Form
         }
         _viewMenu.Close();
         _viewMenu = null;
+    }
+
+    private void ToggleAppMenu()
+    {
+        _session.NoteActivity();
+        if (_appMenu != null && !_appMenu.IsDisposed && _appMenu.Visible)
+        {
+            _appMenu.Close();
+            return;
+        }
+        if (MenuJustClosed())
+            return;
+        CloseAppMenu();
+        AppMenuForm menu = new AppMenuForm(_dpi, _fit);
+        _appMenu = menu;
+        menu.RelaunchChosen += delegate { RelaunchApp(); };
+        menu.FormClosed += delegate
+        {
+            NoteMenuClosed();
+            if (ReferenceEquals(_appMenu, menu))
+                _appMenu = null;
+            if (!_appMenuBtn.IsDisposed)
+                _appMenuBtn.Selected = false;
+        };
+        menu.PlaceBelow(_appMenuBtn);
+        menu.Show(this);
+        if (menu.IsHandleCreated)
+            ShellChrome.ZOrder(menu.Handle, true);
+        _appMenuBtn.Selected = true;
+    }
+
+    private void CloseAppMenu()
+    {
+        if (_appMenu == null || _appMenu.IsDisposed)
+        {
+            _appMenu = null;
+            return;
+        }
+        _appMenu.Close();
+        _appMenu = null;
+    }
+
+    /// <summary>
+    /// Restart this exe after a short delay so the single-instance mutex can
+    /// release — same pattern QuickView uses for its Relaunch action.
+    /// </summary>
+    private void RelaunchApp()
+    {
+        try
+        {
+            string exe = Application.ExecutablePath;
+            if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
+                return;
+            string dir = Path.GetDirectoryName(exe) ?? "";
+            string comspec = Environment.GetEnvironmentVariable("ComSpec");
+            if (string.IsNullOrEmpty(comspec))
+                comspec = "cmd.exe";
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = comspec,
+                Arguments = "/c timeout /t 1 /nobreak >nul & start \"\" \"" + exe + "\"",
+                WorkingDirectory = dir,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                UseShellExecute = false
+            });
+            Application.Exit();
+        }
+        catch { }
     }
 
     private void ClipboardCopySelected(bool cut)
