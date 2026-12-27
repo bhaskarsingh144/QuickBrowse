@@ -32,6 +32,8 @@ internal sealed class ShellHost : ApplicationContext
     private readonly BrowseForm _pane;
     private readonly PinsFlyoutForm _flyout;
     private readonly RecentFlyoutForm _recent;
+    private AppMenuForm _appMenu;
+    private int _appMenuClosedTick;
     private readonly System.Windows.Forms.Timer _tick;
     private readonly NotifyIcon _tray;
     private readonly ContextMenuStrip _trayMenu;
@@ -96,6 +98,105 @@ internal sealed class ShellHost : ApplicationContext
     public RailForm Rail { get { return _rail; } }
     public PinStore Pins { get { return _pins; } }
     public PinSession Session { get { return _session; } }
+
+    /// <summary>Raised after the shared app menu is created/shown so chrome can mirror its open state.</summary>
+    public event Action<AppMenuForm> AppMenuShown;
+    public event Action AppMenuClosed;
+
+    public bool AppMenuVisible
+    {
+        get { return _appMenu != null && !_appMenu.IsDisposed && _appMenu.Visible; }
+    }
+
+    public void OnAppMenuClicked()
+    {
+        NoteActivity();
+        ToggleAppMenu(_rail);
+    }
+
+    public void ToggleAppMenu(Control anchor)
+    {
+        if (AppMenuVisible)
+        {
+            CloseAppMenu();
+            return;
+        }
+        if (Environment.TickCount - _appMenuClosedTick < 220)
+            return;
+        CloseAppMenu();
+        float dpi = _rail.Dpi > 0 ? _rail.Dpi : 96f;
+        float fit = _rail.Fit > 0 ? _rail.Fit : 1f;
+        AppMenuForm menu = new AppMenuForm(dpi, fit, _pane.CurrentViewMode, _pane.CurrentShowHidden,
+            Program.StartWithWindowsEnabled(), RecentSource.Cap);
+        _appMenu = menu;
+        menu.RelaunchChosen += delegate { RelaunchApp(); };
+        menu.ModeChosen += delegate(BrowseViewMode mode) { _pane.SetViewMode(mode); };
+        menu.ShowHiddenChanged += delegate(bool show) { _pane.SetShowHidden(show); };
+        menu.StartWithWindowsChanged += delegate(bool on) { Program.SetStartWithWindows(on); };
+        menu.RecentCapChosen += delegate(int cap)
+        {
+            RecentSource.SetCap(cap);
+            if (_session.RecentFlyoutOpen)
+                RefreshRecentFlyout(true);
+        };
+        menu.ExitChosen += delegate { ExitThread(); };
+        menu.FormClosed += delegate
+        {
+            _appMenuClosedTick = Environment.TickCount;
+            if (ReferenceEquals(_appMenu, menu))
+                _appMenu = null;
+            Action closed = AppMenuClosed;
+            if (closed != null)
+                closed();
+        };
+        menu.PlaceBelow(anchor);
+        menu.Show();
+        if (menu.IsHandleCreated)
+            ShellChrome.ZOrder(menu.Handle, true);
+        Action<AppMenuForm> shown = AppMenuShown;
+        if (shown != null)
+            shown(menu);
+    }
+
+    public void CloseAppMenu()
+    {
+        if (_appMenu == null || _appMenu.IsDisposed)
+        {
+            _appMenu = null;
+            return;
+        }
+        _appMenu.Close();
+        _appMenu = null;
+    }
+
+    /// <summary>
+    /// Restart this exe after a short delay so the single-instance mutex can
+    /// release — same pattern QuickView uses for its Relaunch action.
+    /// </summary>
+    private void RelaunchApp()
+    {
+        try
+        {
+            string exe = Application.ExecutablePath;
+            if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
+                return;
+            string dir = Path.GetDirectoryName(exe) ?? "";
+            string comspec = Environment.GetEnvironmentVariable("ComSpec");
+            if (string.IsNullOrEmpty(comspec))
+                comspec = "cmd.exe";
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = comspec,
+                Arguments = "/c timeout /t 1 /nobreak >nul & start \"\" \"" + exe + "\"",
+                WorkingDirectory = dir,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                UseShellExecute = false
+            });
+            ExitThread();
+        }
+        catch { }
+    }
 
     public void NoteActivity()
     {
@@ -317,6 +418,8 @@ internal sealed class ShellHost : ApplicationContext
     {
         _tick.Stop();
         _tray.Visible = false;
+        if (_appMenu != null && !_appMenu.IsDisposed)
+            _appMenu.Close();
         _tray.Dispose();
         _trayMenu.Dispose();
         IconCache.Clear();
@@ -388,7 +491,7 @@ internal sealed class ShellHost : ApplicationContext
 
     private void WarmRecentCache()
     {
-        RecentSource.LoadAsync(RecentSource.DefaultCap, delegate(IList<RecentEntry> list)
+        RecentSource.LoadAsync(RecentSource.Cap, delegate(IList<RecentEntry> list)
         {
             PrefetchRecentIcons(list);
         });
@@ -410,7 +513,7 @@ internal sealed class ShellHost : ApplicationContext
         if (RecentSource.HasSnapshot())
         {
             _recent.SetLoading(false);
-            _recent.SetEntries(RecentSource.CachedList(RecentSource.DefaultCap), active);
+            _recent.SetEntries(RecentSource.CachedList(RecentSource.Cap), active);
         }
         else
         {
@@ -423,7 +526,7 @@ internal sealed class ShellHost : ApplicationContext
     private void StartRecentLoad()
     {
         int gen = Interlocked.Increment(ref _recentLoadGen);
-        RecentSource.LoadAsync(RecentSource.DefaultCap, delegate(IList<RecentEntry> list)
+        RecentSource.LoadAsync(RecentSource.Cap, delegate(IList<RecentEntry> list)
         {
             PrefetchRecentIcons(list);
             try

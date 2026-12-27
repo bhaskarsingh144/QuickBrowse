@@ -109,7 +109,7 @@ internal sealed class BrowseForm : Form
     private Point _tipClientPt;
     private int _crumbHot = -1;
     private ViewMenuForm _viewMenu;
-    private AppMenuForm _appMenu;
+    private AppMenuForm _appMenuShown;
     private readonly List<PathCrumbSeg> _crumbSource = new List<PathCrumbSeg>();
     private readonly List<PathCrumbSeg> _crumbs = new List<PathCrumbSeg>();
     private readonly List<Rectangle> _crumbHits = new List<Rectangle>();
@@ -281,6 +281,19 @@ internal sealed class BrowseForm : Form
         _appMenuBtn = MakeIconTool();
         _appMenuBtn.Click += delegate { ToggleAppMenu(); };
         _tips.SetToolTip(_appMenuBtn, "App options");
+        _session.AppMenuShown += delegate(AppMenuForm menu)
+        {
+            _appMenuShown = menu;
+            menu.FormClosed += delegate
+            {
+                if (ReferenceEquals(_appMenuShown, menu))
+                    _appMenuShown = null;
+                if (!_appMenuBtn.IsDisposed)
+                    _appMenuBtn.Selected = false;
+            };
+            if (!_appMenuBtn.IsDisposed)
+                _appMenuBtn.Selected = true;
+        };
 
         _closeBtn = MakeIconTool();
         _closeBtn.Click += delegate { _session.ClosePane(); };
@@ -443,7 +456,7 @@ internal sealed class BrowseForm : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         CloseViewMenu();
-        CloseAppMenu();
+        _session.CloseAppMenu();
         if (_multiClickFilter != null)
         {
             Application.RemoveMessageFilter(_multiClickFilter);
@@ -1140,7 +1153,19 @@ internal sealed class BrowseForm : Form
         _list.Columns[3].Width = sizeW;
     }
 
-    private void SetViewMode(BrowseViewMode mode)
+    internal BrowseViewMode CurrentViewMode { get { return _viewMode; } }
+    internal bool CurrentShowHidden { get { return _showHidden; } }
+
+    internal void SetShowHidden(bool show)
+    {
+        if (_showHidden == show)
+            return;
+        _showHidden = show;
+        Prefs.SaveShowHidden(_showHidden);
+        ReloadCurrentListing();
+    }
+
+    internal void SetViewMode(BrowseViewMode mode)
     {
         _session.NoteActivity();
         if (_viewMode == mode)
@@ -1234,14 +1259,7 @@ internal sealed class BrowseForm : Form
         ViewMenuForm menu = new ViewMenuForm(_viewMode, _showHidden, _dpi, _fit);
         _viewMenu = menu;
         menu.ModeChosen += delegate(BrowseViewMode mode) { SetViewMode(mode); };
-        menu.ShowHiddenChanged += delegate(bool show)
-        {
-            if (_showHidden == show)
-                return;
-            _showHidden = show;
-            Prefs.SaveShowHidden(_showHidden);
-            ReloadCurrentListing();
-        };
+        menu.ShowHiddenChanged += delegate(bool show) { SetShowHidden(show); };
         menu.FormClosed += delegate
         {
             NoteMenuClosed();
@@ -1271,70 +1289,12 @@ internal sealed class BrowseForm : Form
     private void ToggleAppMenu()
     {
         _session.NoteActivity();
-        if (_appMenu != null && !_appMenu.IsDisposed && _appMenu.Visible)
+        if (_session.AppMenuVisible)
         {
-            _appMenu.Close();
+            _session.CloseAppMenu();
             return;
         }
-        if (MenuJustClosed())
-            return;
-        CloseAppMenu();
-        AppMenuForm menu = new AppMenuForm(_dpi, _fit);
-        _appMenu = menu;
-        menu.RelaunchChosen += delegate { RelaunchApp(); };
-        menu.FormClosed += delegate
-        {
-            NoteMenuClosed();
-            if (ReferenceEquals(_appMenu, menu))
-                _appMenu = null;
-            if (!_appMenuBtn.IsDisposed)
-                _appMenuBtn.Selected = false;
-        };
-        menu.PlaceBelow(_appMenuBtn);
-        menu.Show(this);
-        if (menu.IsHandleCreated)
-            ShellChrome.ZOrder(menu.Handle, true);
-        _appMenuBtn.Selected = true;
-    }
-
-    private void CloseAppMenu()
-    {
-        if (_appMenu == null || _appMenu.IsDisposed)
-        {
-            _appMenu = null;
-            return;
-        }
-        _appMenu.Close();
-        _appMenu = null;
-    }
-
-    /// <summary>
-    /// Restart this exe after a short delay so the single-instance mutex can
-    /// release — same pattern QuickView uses for its Relaunch action.
-    /// </summary>
-    private void RelaunchApp()
-    {
-        try
-        {
-            string exe = Application.ExecutablePath;
-            if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
-                return;
-            string dir = Path.GetDirectoryName(exe) ?? "";
-            string comspec = Environment.GetEnvironmentVariable("ComSpec");
-            if (string.IsNullOrEmpty(comspec))
-                comspec = "cmd.exe";
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = comspec,
-                Arguments = "/c timeout /t 1 /nobreak >nul & start \"\" \"" + exe + "\"",
-                WorkingDirectory = dir,
-                CreateNoWindow = true,
-                WindowStyle = ProcessWindowStyle.Hidden,
-                UseShellExecute = false
-            });
-            Application.Exit();
-        }
-        catch { }
+        _session.ToggleAppMenu(_appMenuBtn);
     }
 
     private void ClipboardCopySelected(bool cut)

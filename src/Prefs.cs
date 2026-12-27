@@ -42,6 +42,45 @@ internal static class Prefs
         return Path.Combine(Dir(), "sort.txt");
     }
 
+    private static string RecentCapPath()
+    {
+        return Path.Combine(Dir(), "recentcap.txt");
+    }
+
+    public static int LoadRecentCap()
+    {
+        try
+        {
+            string path = RecentCapPath();
+            if (!File.Exists(path))
+                return 36;
+            int n;
+            if (!int.TryParse(File.ReadAllText(path).Trim(), out n))
+                return 36;
+            if (n < 6) n = 6;
+            if (n > 200) n = 200;
+            return n;
+        }
+        catch
+        {
+        }
+        return 36;
+    }
+
+    public static void SaveRecentCap(int cap)
+    {
+        try
+        {
+            if (cap < 6) cap = 6;
+            if (cap > 200) cap = 200;
+            Directory.CreateDirectory(Dir());
+            File.WriteAllText(RecentCapPath(), cap.ToString());
+        }
+        catch
+        {
+        }
+    }
+
     public static bool LoadShowHidden()
     {
         try

@@ -111,6 +111,7 @@ Run-Suite "AppIdResolverTests" @(
 Run-Suite "RecentSourceTests" @(
     (Join-Path $srcDir "PinStore.cs"),
     (Join-Path $srcDir "AppIdResolver.cs"),
+    (Join-Path $srcDir "Prefs.cs"),
     (Join-Path $srcDir "RecentSource.cs"),
     (Join-Path $testsDir "RecentSourceTests.cs")
 ) "RecentSourceTests.exe" $core
@@ -187,6 +188,7 @@ Run-Suite "SendToCatalogTests" @(
 Run-Suite "OpenInCatalogTests" @(
     (Join-Path $srcDir "PinStore.cs"),
     (Join-Path $srcDir "AppIdResolver.cs"),
+    (Join-Path $srcDir "Prefs.cs"),
     (Join-Path $srcDir "RecentSource.cs"),
     (Join-Path $srcDir "OpenInCatalog.cs"),
     (Join-Path $testsDir "OpenInCatalogTests.cs")

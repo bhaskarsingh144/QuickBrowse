@@ -30,6 +30,7 @@ internal sealed class RailForm : Form
     private ToolTip _tip;
     private Image _pinsGlyph;
     private Image _recentGlyph;
+    private Image _menuGlyph;
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hwnd);
@@ -66,8 +67,11 @@ internal sealed class RailForm : Form
     public float TextFit { get { return _textFit; } }
     public RailCellMetrics CellMetrics { get { return _cell; } }
 
-    /// <summary>Utility chips + place rows.</summary>
-    public int RowCount { get { return _places.Count + UtilityCount; } }
+    /// <summary>Utility chips + place rows + trailing app-menu chip.</summary>
+    public int RowCount { get { return _places.Count + UtilityCount + 1; } }
+
+    /// <summary>Hit index of the app-menu chip (last row).</summary>
+    public int MenuHitIndex { get { return UtilityCount + _places.Count; } }
 
     protected override bool ShowWithoutActivation { get { return true; } }
 
@@ -95,6 +99,7 @@ internal sealed class RailForm : Form
         if (_labelFont != null) { _labelFont.Dispose(); _labelFont = null; }
         if (_pinsGlyph != null) { _pinsGlyph.Dispose(); _pinsGlyph = null; }
         if (_recentGlyph != null) { _recentGlyph.Dispose(); _recentGlyph = null; }
+        if (_menuGlyph != null) { _menuGlyph.Dispose(); _menuGlyph = null; }
         base.OnFormClosed(e);
     }
 
@@ -130,6 +135,7 @@ internal sealed class RailForm : Form
         int glyph = Math.Max(18, Px(ChromeLayout.PaneChromeIconDip));
         _pinsGlyph = ChromeIcons.Pin(glyph);
         _recentGlyph = ChromeIcons.Recent(glyph);
+        _menuGlyph = ChromeIcons.More(glyph);
 
         LayoutHits();
         ChromeVisual.ApplyRoundedRegion(this, Px(ChromeVisual.CornerDip));
@@ -248,6 +254,7 @@ internal sealed class RailForm : Form
 
         PaintUtilityChip(g, PinsHit, _pinsGlyph, "Pins", _pinsSelected);
         PaintUtilityChip(g, RecentHit, _recentGlyph, "Recent", _recentSelected);
+        PaintUtilityChip(g, MenuHitIndex, _menuGlyph, "", false);
 
         for (int i = 0; i < _places.Count; i++)
         {
@@ -339,6 +346,8 @@ internal sealed class RailForm : Form
                 _tip.SetToolTip(this, "Pinned folders");
             else if (index == RecentHit)
                 _tip.SetToolTip(this, "Recent files and folders");
+            else if (index == MenuHitIndex)
+                _tip.SetToolTip(this, "App options");
             else if (index >= UtilityCount && index - UtilityCount < _places.Count)
                 _tip.SetToolTip(this, _places[index - UtilityCount].Title);
             else
@@ -369,6 +378,11 @@ internal sealed class RailForm : Form
             _session.OnRecentClicked();
             return;
         }
+        if (index == MenuHitIndex)
+        {
+            _session.OnAppMenuClicked();
+            return;
+        }
         int placeIndex = index - UtilityCount;
         if (placeIndex >= 0 && placeIndex < _places.Count)
             _session.OnPlaceClicked(placeIndex, _places[placeIndex]);
@@ -390,7 +404,7 @@ internal sealed class RailForm : Form
         int pad = Px(ChromeLayout.RailPadDip);
         int row = _cell.RowHeight > 0 ? _cell.RowHeight : Px(ChromeLayout.RailMinRowDip);
         int y = pad;
-        int rows = _places.Count + UtilityCount;
+        int rows = _places.Count + UtilityCount + 1;
         for (int i = 0; i < rows; i++)
         {
             _hits.Add(new Rectangle(0, y, Width, row));

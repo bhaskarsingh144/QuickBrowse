@@ -511,4 +511,74 @@ internal static class ChromeIcons
             }
         });
     }
+
+    public static readonly Color EyeInk = Color.FromArgb(255, 0xC5, 0xCB, 0xD6);
+    public static readonly Color PowerInk = Color.FromArgb(255, 0xFF, 0x6B, 0x6B);
+
+    public static Bitmap Eye(int size)
+    {
+        return Make(size, delegate(Graphics g, int s)
+        {
+            float u = s / 16f;
+            using (Pen pen = new Pen(EyeInk, Math.Max(1.4f, 1.4f * u)))
+            {
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                // Eye outline: upper and lower arcs meeting at the corners.
+                g.DrawBezier(pen,
+                    new PointF(1.8f * u, 8f * u),
+                    new PointF(4f * u, 2.4f * u),
+                    new PointF(12f * u, 2.4f * u),
+                    new PointF(14.2f * u, 8f * u));
+                g.DrawBezier(pen,
+                    new PointF(14.2f * u, 8f * u),
+                    new PointF(12f * u, 13.6f * u),
+                    new PointF(4f * u, 13.6f * u),
+                    new PointF(1.8f * u, 8f * u));
+            }
+            using (SolidBrush fill = new SolidBrush(EyeInk))
+            {
+                g.FillEllipse(fill, 6.4f * u, 6.4f * u, 3.2f * u, 3.2f * u);
+            }
+        });
+    }
+
+    public static Bitmap Power(int size)
+    {
+        return Make(size, delegate(Graphics g, int s)
+        {
+            float u = s / 16f;
+            using (Pen pen = new Pen(PowerInk, Math.Max(1.5f, 1.5f * u)))
+            {
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                g.DrawArc(pen, new RectangleF(3f * u, 3f * u, 10f * u, 10f * u), 305f, 250f);
+                g.DrawLine(pen, 8f * u, 2.4f * u, 8f * u, 7.6f * u);
+            }
+        });
+    }
+
+    public static Bitmap Startup(int size)
+    {
+        return Make(size, delegate(Graphics g, int s)
+        {
+            float u = s / 16f;
+            using (Pen pen = new Pen(NavInk, Math.Max(1.4f, 1.4f * u)))
+            {
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                g.DrawEllipse(pen, 1.6f * u, 1.6f * u, 12.8f * u, 12.8f * u);
+            }
+            using (SolidBrush fill = new SolidBrush(NavInk))
+            {
+                PointF[] tri = new PointF[]
+                {
+                    new PointF(6.4f * u, 4.8f * u),
+                    new PointF(6.4f * u, 11.2f * u),
+                    new PointF(11.4f * u, 8f * u)
+                };
+                g.FillPolygon(fill, tri);
+            }
+        });
+    }
 }

@@ -99,6 +99,70 @@ internal static class Program
         catch { }
     }
 
+    private static string StartupDir()
+    {
+        return Environment.GetFolderPath(Environment.SpecialFolder.Startup);
+    }
+
+    private static string ShortcutPath()
+    {
+        return Path.Combine(StartupDir(), ShortcutName);
+    }
+
+    private static string PrefDir()
+    {
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "QuickBrowse");
+    }
+
+    private static string StartupPrefPath()
+    {
+        return Path.Combine(PrefDir(), "startup.txt");
+    }
+
+    /// <summary>True when the Startup-folder shortcut exists or the pref says on.</summary>
+    public static bool StartWithWindowsEnabled()
+    {
+        try
+        {
+            string choice = ReadChoice(StartupPrefPath());
+            if (choice == "on")
+                return true;
+            if (choice == "off")
+                return false;
+            return File.Exists(ShortcutPath());
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Create/remove the Startup shortcut and persist the choice.</summary>
+    public static void SetStartWithWindows(bool enable)
+    {
+        try
+        {
+            string exe = Application.ExecutablePath;
+            if (string.IsNullOrEmpty(exe))
+                return;
+            string shortcut = ShortcutPath();
+            Directory.CreateDirectory(PrefDir());
+            if (enable)
+            {
+                CreateShortcut(shortcut, exe);
+                File.WriteAllText(StartupPrefPath(), "on");
+            }
+            else
+            {
+                try { if (File.Exists(shortcut)) File.Delete(shortcut); } catch { }
+                File.WriteAllText(StartupPrefPath(), "off");
+            }
+        }
+        catch
+        {
+        }
+    }
+
     private static void EnsureStartup()
     {
         try
@@ -106,10 +170,8 @@ internal static class Program
             string exe = Application.ExecutablePath;
             if (string.IsNullOrEmpty(exe))
                 return;
-            string startupDir = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
-            string shortcut = Path.Combine(startupDir, ShortcutName);
-            string prefDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "QuickBrowse");
-            string pref = Path.Combine(prefDir, "startup.txt");
+            string shortcut = ShortcutPath();
+            string pref = StartupPrefPath();
             string choice = ReadChoice(pref);
             bool exists = File.Exists(shortcut);
             if (choice == "off")
@@ -118,7 +180,7 @@ internal static class Program
             {
                 if (exists)
                     return;
-                Directory.CreateDirectory(prefDir);
+                Directory.CreateDirectory(PrefDir());
                 File.WriteAllText(pref, "off");
                 return;
             }
@@ -126,7 +188,7 @@ internal static class Program
                 CreateShortcut(shortcut, exe);
             if (File.Exists(shortcut))
             {
-                Directory.CreateDirectory(prefDir);
+                Directory.CreateDirectory(PrefDir());
                 File.WriteAllText(pref, "on");
             }
         }

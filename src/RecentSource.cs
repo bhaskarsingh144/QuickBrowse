@@ -86,7 +86,7 @@ internal sealed class RecentScanCache
         RecentExistsFn fileExists)
     {
         if (max < 1)
-            max = RecentSource.DefaultCap;
+            max = RecentSource.Cap;
         if (stamps == null)
             stamps = new List<RecentLnkStamp>();
 
@@ -214,7 +214,7 @@ internal sealed class RecentScanCache
         if (src == null)
             return copy;
         if (max < 1)
-            max = RecentSource.DefaultCap;
+            max = RecentSource.Cap;
         for (int i = 0; i < src.Count && copy.Count < max; i++)
         {
             if (src[i] != null)
@@ -227,6 +227,27 @@ internal sealed class RecentScanCache
 internal static class RecentSource
 {
     public const int DefaultCap = 36;
+
+    private static int _cap = -1;
+
+    /// <summary>Recent flyout cap — user-configurable via Prefs (default 36).</summary>
+    public static int Cap
+    {
+        get
+        {
+            if (_cap < 1)
+                _cap = Prefs.LoadRecentCap();
+            return _cap;
+        }
+    }
+
+    public static void SetCap(int cap)
+    {
+        if (cap < 6) cap = 6;
+        if (cap > 200) cap = 200;
+        _cap = cap;
+        Prefs.SaveRecentCap(cap);
+    }
 
     private static readonly object CacheLock = new object();
     private static readonly RecentScanCache SharedCache = new RecentScanCache();
@@ -241,7 +262,7 @@ internal static class RecentSource
     public static IList<RecentEntry> Load(int max)
     {
         if (max < 1)
-            max = DefaultCap;
+            max = Cap;
         string folder = null;
         try
         {
@@ -275,7 +296,7 @@ internal static class RecentSource
     public static IList<RecentEntry> LoadFromFolder(string recentFolder, int max)
     {
         if (max < 1)
-            max = DefaultCap;
+            max = Cap;
         List<RecentLnkStamp> stamps = EnumerateStamps(recentFolder);
         lock (CacheLock)
         {
@@ -289,7 +310,7 @@ internal static class RecentSource
     public static void LoadAsync(int max, Action<IList<RecentEntry>> done)
     {
         if (max < 1)
-            max = DefaultCap;
+            max = Cap;
 
         Thread t = new Thread(delegate()
         {
@@ -354,7 +375,7 @@ internal static class RecentSource
         if (raw == null || raw.Count == 0)
             return result;
         if (max < 1)
-            max = DefaultCap;
+            max = Cap;
 
         List<RecentEntry> sorted = new List<RecentEntry>(raw.Count);
         for (int i = 0; i < raw.Count; i++)
