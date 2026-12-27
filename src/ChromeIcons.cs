@@ -436,12 +436,13 @@ internal static class ChromeIcons
         return Make(size, delegate(Graphics g, int s)
         {
             float u = s / 16f;
-            float r = Math.Max(1.2f, 1.4f * u);
+            float r = Math.Max(1.7f, 1.8f * u);
+            float cy = 8f * u - r;
             using (SolidBrush brush = new SolidBrush(MoreInk))
             {
-                g.FillEllipse(brush, 3.2f * u, 7f * u, r * 2, r * 2);
-                g.FillEllipse(brush, 7f * u, 7f * u, r * 2, r * 2);
-                g.FillEllipse(brush, 10.8f * u, 7f * u, r * 2, r * 2);
+                g.FillEllipse(brush, 4f * u - r, cy, r * 2, r * 2);
+                g.FillEllipse(brush, 8f * u - r, cy, r * 2, r * 2);
+                g.FillEllipse(brush, 12f * u - r, cy, r * 2, r * 2);
             }
         });
     }

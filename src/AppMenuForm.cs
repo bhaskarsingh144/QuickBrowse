@@ -146,6 +146,28 @@ internal sealed class AppMenuForm : Form
         Location = new Point(x, y);
     }
 
+    /// <summary>Dock beside a tall anchor (the rail) like the pins/recent flyouts.</summary>
+    public void PlaceRightOf(Control anchor)
+    {
+        if (anchor == null || anchor.IsDisposed)
+            return;
+        LayoutHits();
+        Point origin = anchor.PointToScreen(new Point(0, 0));
+        Rectangle work = Screen.FromControl(anchor).WorkingArea;
+        int gap = Px(ChromeLayout.PinsFlyoutGapDip);
+        int clear = Px(ChromeLayout.EdgeClearDip);
+        int topClear = Px(ChromeLayout.TopClearDip);
+        int x = origin.X + anchor.Width + gap;
+        int y = Math.Max(origin.Y, work.Top + topClear);
+        if (y + Height > work.Bottom - clear)
+            y = Math.Max(work.Top + topClear, work.Bottom - Height - clear);
+        if (x + Width > work.Right - clear)
+            x = Math.Max(work.Left + Px(8), origin.X - gap - Width);
+        if (x < work.Left + Px(8))
+            x = work.Left + Px(8);
+        Location = new Point(x, y);
+    }
+
     private int Px(int dip)
     {
         return DisplayScale.Px(dip, _dpi, _fit);

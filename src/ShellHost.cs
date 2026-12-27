@@ -149,7 +149,10 @@ internal sealed class ShellHost : ApplicationContext
             if (closed != null)
                 closed();
         };
-        menu.PlaceBelow(anchor);
+        if (anchor == _rail)
+            menu.PlaceRightOf(_rail);
+        else
+            menu.PlaceBelow(anchor);
         menu.Show();
         if (menu.IsHandleCreated)
             ShellChrome.ZOrder(menu.Handle, true);
@@ -638,6 +641,10 @@ internal sealed class ShellHost : ApplicationContext
 
             if (_rail.IsHandleCreated)
                 ShellChrome.PinSoon(_rail.Handle);
+            // The app menu is small chrome — keep it above the pane/rail band
+            // every tick, same as the rail itself.
+            if (_appMenu != null && !_appMenu.IsDisposed && _appMenu.IsHandleCreated)
+                ShellChrome.ZOrder(_appMenu.Handle, true);
         }
         catch (Exception ex)
         {
