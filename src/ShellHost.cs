@@ -150,7 +150,7 @@ internal sealed class ShellHost : ApplicationContext
                 closed();
         };
         if (anchor == _rail)
-            menu.PlaceRightOf(_rail);
+            menu.PlaceBesideChip(_rail.MenuChipScreenBounds, _rail);
         else
             menu.PlaceBelow(anchor);
         menu.Show();
@@ -184,16 +184,11 @@ internal sealed class ShellHost : ApplicationContext
             if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
                 return;
             string dir = Path.GetDirectoryName(exe) ?? "";
-            string comspec = Environment.GetEnvironmentVariable("ComSpec");
-            if (string.IsNullOrEmpty(comspec))
-                comspec = "cmd.exe";
             Process.Start(new ProcessStartInfo
             {
-                FileName = comspec,
-                Arguments = "/c timeout /t 1 /nobreak >nul & start \"\" \"" + exe + "\"",
+                FileName = exe,
+                Arguments = "--wait-pid " + Process.GetCurrentProcess().Id,
                 WorkingDirectory = dir,
-                CreateNoWindow = true,
-                WindowStyle = ProcessWindowStyle.Hidden,
                 UseShellExecute = false
             });
             ExitThread();
@@ -597,6 +592,10 @@ internal sealed class ShellHost : ApplicationContext
             // parked is PointerInEdge inside Decide (no EdgeSensor window).
             Point pt = Control.MousePosition;
             Rectangle screen = DisplayScale.BoundsFor(_rail);
+            ShellChrome.SetScreenBounds(screen);
+            if (_rail.Height > 0)
+                ShellChrome.SetHoverBand(_rail.Top > -10000 ? _rail.Top : screen.Top + Math.Max(0, (screen.Height - _rail.Height) / 2),
+                    _rail.Top > -10000 ? _rail.Bottom : screen.Top + Math.Max(0, (screen.Height - _rail.Height) / 2) + _rail.Height);
             bool inside = _shown && _rail.Bounds.Contains(pt);
             bool onPane = _shown && _session.PaneOpen && _pane.Opacity > 0.05
                 && _pane.Left > -10000 && _pane.Bounds.Contains(pt);
@@ -604,12 +603,13 @@ internal sealed class ShellHost : ApplicationContext
                 && _flyout.Left > -10000 && _flyout.Bounds.Contains(pt);
             bool onRecent = _shown && _session.RecentFlyoutOpen && _recent.Opacity > 0.05
                 && _recent.Left > -10000 && _recent.Bounds.Contains(pt);
+            bool onMenu = AppMenuVisible && _appMenu.Left > -10000 && _appMenu.Bounds.Contains(pt);
             // Screen-edge → rail (pull), and rail → pane/flyout gaps (crossing).
             bool edgeBridge = _shown
                 && pt.X >= screen.Left && pt.X < _rail.Left
                 && pt.Y >= _rail.Top && pt.Y <= _rail.Bottom;
             bool chromeBridge = PointerInChromeBridge(pt);
-            bool hit = inside || onPane || onPins || onRecent || edgeBridge || chromeBridge;
+            bool hit = inside || onPane || onPins || onRecent || onMenu || edgeBridge || chromeBridge;
             int now = Environment.TickCount;
             if (hit)
                 _lastPointerOnUsTick = now;
@@ -631,6 +631,7 @@ internal sealed class ShellHost : ApplicationContext
             {
                 if (_session.FlyoutOpen)
                     _session.OnPark();
+                CloseAppMenu();
                 Place(false, false);
             }
             else
@@ -727,12 +728,15 @@ internal sealed class ShellHost : ApplicationContext
             ShellChrome.RestoreIfIconic(_flyout.Handle);
         if (show && _session.RecentFlyoutOpen && _recent.IsHandleCreated)
             ShellChrome.RestoreIfIconic(_recent.Handle);
+        if (show && _appMenu != null && !_appMenu.IsDisposed && _appMenu.IsHandleCreated)
+            ShellChrome.RestoreIfIconic(_appMenu.Handle);
 
         bool railMoved = _shown != show
             || _rail.Left != railLeft
             || _rail.Top != railTop
             || _rail.Width != railHome.Width
-            || _rail.Height != railHome.Height;
+            || _rail.Height != railHome.Height
+            || (show && _rail.IsHandleCreated && !_rail.Visible);
         if (railMoved)
         {
             _shown = show;

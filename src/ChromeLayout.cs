@@ -55,6 +55,8 @@ internal static class ChromeLayout
     /// <summary>Single view-mode dropdown trigger (glyph + chevron).</summary>
     public const int PaneViewDropWidthDip = 56;
     public const int ViewMenuWidthDip = 200;
+    /// <summary>App three-dot menu — wide enough for “Show hidden items” plus the check column.</summary>
+    public const int AppMenuWidthDip = 270;
     /// <summary>Ideal width for the in-folder filter field on row 1.</summary>
     public const int PaneFilterSlotDip = 200;
 

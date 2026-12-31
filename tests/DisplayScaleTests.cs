@@ -59,6 +59,20 @@ internal static class DisplayScaleTests
         ExpectFloat(0.74f, CallFitHeight(900f), 0.001f, "curve 900 → 0.74");
         ExpectFloat(1f, CallFitHeight(1440f), 0.001f, "curve 1440 → 1");
 
+        // 24" 1080p — EDID ~22.95" must count as large desktop; Fit/TextFit stay 1.
+        DisplayProfile desk24_100 = Profile(1920, 1080, 96f, 22.95f, false);
+        ExpectTrue(DisplayScale.IsDesktopFhd(desk24_100), "24\" FHD ~22.95\" is desktop FHD");
+        ExpectFloat(1f, DisplayScale.ComputeFit(desk24_100), 0.001f, "24\" FHD @100% Fit");
+        ExpectFloat(1f, DisplayScale.ComputeTextFit(desk24_100), 0.001f, "24\" FHD @100% TextFit");
+
+        DisplayProfile desk24_120 = Profile(1920, 1080, 120f, 24.0f, false);
+        ExpectFloat(1f, DisplayScale.ComputeFit(desk24_120), 0.001f, "24\" FHD @125% Fit");
+        ExpectFloat(1f, DisplayScale.ComputeTextFit(desk24_120), 0.001f, "24\" FHD @125% TextFit");
+
+        DisplayProfile noEdid24 = Profile(1920, 1080, 96f, 22.95f, false);
+        noEdid24.HasHardwareDiagonal = false;
+        ExpectTrue(!DisplayScale.IsDesktopFhd(noEdid24), "FHD without EDID is not assumed 24\"");
+
         Console.WriteLine();
         Console.WriteLine("DisplayScale tests: {0} passed, {1} failed", _passed, _failed);
         return _failed == 0 ? 0 : 1;
@@ -73,6 +87,7 @@ internal static class DisplayScaleTests
         p.LogicW = physW * 96f / dpi;
         p.LogicH = physH * 96f / dpi;
         p.DiagonalIn = diagonalIn;
+        p.HasHardwareDiagonal = diagonalIn > 0f;
         p.SixteenTen = sixteenTen;
         p.Ultrawide = false;
         p.Fit = DisplayScale.ComputeFit(p);

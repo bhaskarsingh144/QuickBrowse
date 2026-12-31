@@ -11,7 +11,11 @@ Appearance/disappearance is the **QuickView** Decide → Place loop (no EdgeSens
 - [ ] Desktop / no filling app → rail stays visible (Rest), same as QuickView on the right
 - [ ] Leave left edge under fullscreen → parks off-screen; hover left again still works
 - [ ] Win+D → see rail on empty desktop (Rest); return to fullscreen → parks; left hover still works
+- [ ] Win+D twice: empty desktop → open an app → Win+D. Rail Rests without needing a windowed re-hover
 - [ ] After parking once, left hover keeps working without Win+D
+- [ ] Left-edge pull needs a short dwell (~150 ms) and stays in the rail’s vertical band
+- [ ] Rail **...** opens the app menu beside the bottom chip; “Show hidden items” / “Start with Windows” fit
+- [ ] 24″ 1080p @100%: rail/pane Fit stays near 1.0 (not the laptop 0.88 shrink)
 
 ## Pane vs flyout
 

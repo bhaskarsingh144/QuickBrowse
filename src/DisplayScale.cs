@@ -27,6 +27,7 @@ internal struct DisplayProfile
     public float TextFit;
     public bool SixteenTen;
     public bool Ultrawide;
+    public bool HasHardwareDiagonal;
 }
 
 internal static class DisplayScale
@@ -51,7 +52,9 @@ internal static class DisplayScale
         float ratio = AspectRatio(p.LogicW, p.LogicH);
         p.SixteenTen = IsSixteenTen(ratio);
         p.Ultrawide = IsUltrawide(ratio);
-        p.DiagonalIn = ResolveDiagonalInches(bounds, dpi, p.SixteenTen);
+        bool hardware;
+        p.DiagonalIn = ResolveDiagonalInches(bounds, dpi, p.SixteenTen, out hardware);
+        p.HasHardwareDiagonal = hardware;
         p.Fit = ComputeFit(p);
         p.TextFit = ComputeTextFit(p);
         return p;
@@ -109,6 +112,10 @@ internal static class DisplayScale
         if (IsLargeDesktop(p) && scale >= 1.25f && fit < 1f)
             fit = 1f;
 
+        // 24" 1080p desks are large low-PPI panels: do not inherit the laptop 0.88 shrink.
+        if (IsDesktopFhd(p))
+            fit = 1f;
+
         float floor = LaptopFloor(p.DiagonalIn, p.SixteenTen);
         float panel = StandardPanelFloor(p.PhysW, p.PhysH, p.DiagonalIn, p.SixteenTen);
         float want = Math.Max(floor, panel);
@@ -143,11 +150,28 @@ internal static class DisplayScale
     {
         if (p.DiagonalIn >= 24f)
             return true;
+        if (IsDesktopFhd(p))
+            return true;
         // 4K 16:9 with unknown EDID: treat as desktop (laptop 4K is usually ≤18").
         if (Near(p.PhysW, 3840) && Near(p.PhysH, 2160)
             && (p.DiagonalIn <= 0f || p.DiagonalIn > 18.5f))
             return true;
         return false;
+    }
+
+    /// <summary>
+    /// 24" 1080p EDID often reports ~22.95", which missed the old ≥24" cutoff.
+    /// Laptops stay on the FHD curve because their EDID diagonal is ≤18.5".
+    /// </summary>
+    public static bool IsDesktopFhd(DisplayProfile p)
+    {
+        if (!Near(p.PhysW, 1920) || !Near(p.PhysH, 1080))
+            return false;
+        if (p.DiagonalIn < 22f)
+            return false;
+        // Tests pass an explicit diagonal. Live Measure only trusts EDID/GDI so a
+        // 15.6" 1080p laptop at 100% (Phys/Dpi ≈ 23") is not treated as a desk panel.
+        return p.HasHardwareDiagonal || p.PhysW == 0;
     }
 
     /// <summary>
@@ -162,6 +186,9 @@ internal static class DisplayScale
         if (!compactLaptop && p.DiagonalIn <= 0f && p.PhysH >= 1000 && p.PhysH <= 1200
             && (Near(p.PhysW, 1920) || (p.SixteenTen && p.PhysH >= 1100)))
             compactLaptop = true; // unknown EDID: still treat FHD-class as laptop
+
+        if (IsDesktopFhd(p) || IsLargeDesktop(p))
+            return 1f;
 
         if (!compactLaptop)
             return 1f;
@@ -297,16 +324,72 @@ internal static class DisplayScale
         return ratio >= 2.0f && ratio <= 3.6f;
     }
 
-    private static float ResolveDiagonalInches(Rectangle bounds, float dpi, bool sixteenTen)
+    private static float ResolveDiagonalInches(Rectangle bounds, float dpi, bool sixteenTen, out bool hardware)
     {
+        hardware = false;
         float estimated = EstimatedDiagonalInches(bounds, dpi);
         float edid = TryEdidDiagonalInches(bounds, sixteenTen, estimated);
         if (edid >= 10f && edid <= 45f)
+        {
+            hardware = true;
             return edid;
+        }
+        float gdi = TryGdiDiagonalInches(bounds);
+        if (gdi >= 10f && gdi <= 45f)
+        {
+            hardware = true;
+            return gdi;
+        }
         if (estimated >= 10f && estimated <= 45f)
             return estimated;
         return 0f;
     }
+
+    private static float TryGdiDiagonalInches(Rectangle bounds)
+    {
+        IntPtr hdc = IntPtr.Zero;
+        try
+        {
+            string device = null;
+            Screen[] screens = Screen.AllScreens;
+            for (int i = 0; i < screens.Length; i++)
+            {
+                if (screens[i].Bounds == bounds || screens[i].Bounds.IntersectsWith(bounds))
+                {
+                    device = screens[i].DeviceName;
+                    break;
+                }
+            }
+            if (string.IsNullOrEmpty(device))
+                return 0f;
+            hdc = CreateDC(device, device, null, IntPtr.Zero);
+            if (hdc == IntPtr.Zero)
+                return 0f;
+            int mmW = GetDeviceCaps(hdc, 4);
+            int mmH = GetDeviceCaps(hdc, 6);
+            if (mmW < 50 || mmH < 50)
+                return 0f;
+            return (float)Math.Sqrt((double)mmW * mmW + (double)mmH * mmH) / 25.4f;
+        }
+        catch
+        {
+            return 0f;
+        }
+        finally
+        {
+            if (hdc != IntPtr.Zero)
+                DeleteDC(hdc);
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("gdi32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern IntPtr CreateDC(string lpszDriver, string lpszDevice, string lpszOutput, IntPtr lpInitData);
+
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+    private static extern bool DeleteDC(IntPtr hdc);
+
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+    private static extern int GetDeviceCaps(IntPtr hdc, int nIndex);
 
     private static float EstimatedDiagonalInches(Rectangle bounds, float dpi)
     {
