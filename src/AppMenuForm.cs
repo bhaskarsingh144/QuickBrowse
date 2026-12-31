@@ -114,6 +114,15 @@ internal sealed class AppMenuForm : Form
         ShellChrome.Pin(Handle);
     }
 
+    protected override void WndProc(ref Message m)
+    {
+        if (ShellChrome.SwallowMinimize(ref m))
+            return;
+        base.WndProc(ref m);
+        if (IsHandleCreated)
+            ShellChrome.RestoreIfIconic(Handle);
+    }
+
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         if (_labelFont != null) { _labelFont.Dispose(); _labelFont = null; }
@@ -151,18 +160,30 @@ internal sealed class AppMenuForm : Form
     {
         if (anchor == null || anchor.IsDisposed)
             return;
+        PlaceBesideChip(anchor.RectangleToScreen(anchor.ClientRectangle), anchor);
+    }
+
+    /// <summary>Open beside the rail menu chip, aligned to that chip (upward if needed).</summary>
+    public void PlaceBesideChip(Rectangle chipScreen, Control rail)
+    {
+        if (rail == null || rail.IsDisposed)
+            return;
         LayoutHits();
-        Point origin = anchor.PointToScreen(new Point(0, 0));
-        Rectangle work = Screen.FromControl(anchor).WorkingArea;
+        Rectangle railScreen = rail.RectangleToScreen(rail.ClientRectangle);
+        Rectangle work = Screen.FromControl(rail).WorkingArea;
         int gap = Px(ChromeLayout.PinsFlyoutGapDip);
         int clear = Px(ChromeLayout.EdgeClearDip);
         int topClear = Px(ChromeLayout.TopClearDip);
-        int x = origin.X + anchor.Width + gap;
-        int y = Math.Max(origin.Y, work.Top + topClear);
+        int x = railScreen.Right + gap;
+        int y = chipScreen.Top;
+        if (y + Height > work.Bottom - clear)
+            y = chipScreen.Bottom - Height;
         if (y + Height > work.Bottom - clear)
             y = Math.Max(work.Top + topClear, work.Bottom - Height - clear);
+        if (y < work.Top + topClear)
+            y = work.Top + topClear;
         if (x + Width > work.Right - clear)
-            x = Math.Max(work.Left + Px(8), origin.X - gap - Width);
+            x = Math.Max(work.Left + Px(8), railScreen.Left - gap - Width);
         if (x < work.Left + Px(8))
             x = work.Left + Px(8);
         Location = new Point(x, y);
@@ -178,7 +199,7 @@ internal sealed class AppMenuForm : Form
         int pad = Px(8);
         int row = Math.Max(Px(34), Px(ChromeLayout.PinsFlyoutRowDip));
         int sep = Px(9);
-        int width = Px(ChromeLayout.ViewMenuWidthDip);
+        int width = Px(ChromeLayout.AppMenuWidthDip);
         Width = width;
         // Relaunch, sep, 3 view modes, hidden, startup, recent cap, sep, Exit
         Height = pad * 2 + row * RowCount + sep * 2;

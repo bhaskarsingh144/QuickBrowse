@@ -73,6 +73,18 @@ internal sealed class RailForm : Form
     /// <summary>Hit index of the app-menu chip (last row).</summary>
     public int MenuHitIndex { get { return UtilityCount + _places.Count; } }
 
+    public Rectangle MenuChipScreenBounds
+    {
+        get
+        {
+            LayoutHits();
+            int i = MenuHitIndex;
+            if (i < 0 || i >= _hits.Count)
+                return RectangleToScreen(ClientRectangle);
+            return RectangleToScreen(_hits[i]);
+        }
+    }
+
     protected override bool ShowWithoutActivation { get { return true; } }
 
     protected override CreateParams CreateParams

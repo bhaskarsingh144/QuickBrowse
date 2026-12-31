@@ -306,12 +306,10 @@ internal static class CrashNotify
             string exe = Application.ExecutablePath;
             if (!string.IsNullOrEmpty(exe) && File.Exists(exe))
             {
-                // Delay start so this process can release the single-instance mutex first.
-                string quoted = "\"" + exe.Replace("\"", "") + "\"";
-                string args = "/c timeout /t 1 /nobreak >nul & start \"\" " + quoted;
-                Process.Start(new ProcessStartInfo("cmd.exe", args)
+                Process.Start(new ProcessStartInfo
                 {
-                    CreateNoWindow = true,
+                    FileName = exe,
+                    Arguments = "--wait-pid " + Process.GetCurrentProcess().Id,
                     UseShellExecute = false,
                     WorkingDirectory = Path.GetDirectoryName(exe) ?? ""
                 });

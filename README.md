@@ -27,6 +27,7 @@ Works alongside [JumpDock](https://github.com/bhaskarsingh144/JumpDock) (top) an
 - **Pins** for folders you use all the time
 - **Recent** files and folders from Windows Recent; right-click for the same QuickBrowse menu as folder view
 - Stays out of the way while you work; **hover the left edge** to show it again
+- **Start with Windows** is off until you enable it in the rail **...** menu. EDR notes: [`docs/CROWDSTRIKE.md`](docs/CROWDSTRIKE.md)
 
 ### Folder browsing
 

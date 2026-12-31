@@ -1,6 +1,6 @@
 using System;
+using System.Diagnostics;
 using System.IO;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -14,7 +14,7 @@ internal static class Program
     private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
         try
         {
@@ -23,8 +23,19 @@ internal static class Program
         catch
         {
         }
+        WaitForRelaunch(args);
         bool created;
-        using (Mutex mutex = new Mutex(true, @"Local\QuickBrowse", out created))
+        Mutex mutex = new Mutex(true, @"Local\QuickBrowse", out created);
+        if (!created)
+        {
+            for (int i = 0; i < 25 && !created; i++)
+            {
+                Thread.Sleep(100);
+                try { mutex.Dispose(); } catch { }
+                mutex = new Mutex(true, @"Local\QuickBrowse", out created);
+            }
+        }
+        using (mutex)
         {
             if (!created)
                 return;
@@ -58,6 +69,33 @@ internal static class Program
                 CrashLog.WriteInfo("Session end");
             }
         }
+    }
+
+    private static void WaitForRelaunch(string[] args)
+    {
+        int pid = 0;
+        string[] all = args;
+        if (all == null || all.Length == 0)
+            all = Environment.GetCommandLineArgs();
+        if (all != null)
+        {
+            for (int i = 0; i < all.Length - 1; i++)
+            {
+                if (string.Equals(all[i], "--wait-pid", StringComparison.OrdinalIgnoreCase))
+                {
+                    int.TryParse(all[i + 1], out pid);
+                    break;
+                }
+            }
+        }
+        if (pid <= 0)
+            return;
+        try
+        {
+            Process p = Process.GetProcessById(pid);
+            p.WaitForExit(8000);
+        }
+        catch { }
     }
 
     private static void OnThreadException(object sender, ThreadExceptionEventArgs e)
@@ -178,19 +216,19 @@ internal static class Program
                 return;
             if (choice == "on")
             {
-                if (exists)
-                    return;
-                Directory.CreateDirectory(PrefDir());
-                File.WriteAllText(pref, "off");
+                if (!exists)
+                    CreateShortcut(shortcut, exe);
                 return;
             }
-            if (!exists)
-                CreateShortcut(shortcut, exe);
-            if (File.Exists(shortcut))
+            // First run: Start with Windows stays off unless the user enables it.
+            if (exists)
             {
                 Directory.CreateDirectory(PrefDir());
                 File.WriteAllText(pref, "on");
+                return;
             }
+            Directory.CreateDirectory(PrefDir());
+            File.WriteAllText(pref, "off");
         }
         catch
         {
@@ -215,17 +253,64 @@ internal static class Program
 
     private static void CreateShortcut(string lnk, string exe)
     {
-        Type shellType = Type.GetTypeFromProgID("WScript.Shell");
-        if (shellType == null)
-            return;
-        object shell = Activator.CreateInstance(shellType);
-        object shortcut = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { lnk });
-        Type shortcutType = shortcut.GetType();
-        string dir = Path.GetDirectoryName(exe);
-        shortcutType.InvokeMember("TargetPath", BindingFlags.SetProperty, null, shortcut, new object[] { exe });
-        shortcutType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, shortcut, new object[] { dir ?? "" });
-        shortcutType.InvokeMember("WindowStyle", BindingFlags.SetProperty, null, shortcut, new object[] { 1 });
-        shortcutType.InvokeMember("Description", BindingFlags.SetProperty, null, shortcut, new object[] { "QuickBrowse" });
-        shortcutType.InvokeMember("Save", BindingFlags.InvokeMethod, null, shortcut, null);
+        string dir = Path.GetDirectoryName(exe) ?? "";
+        ShellLinkWriter.Save(lnk, exe, dir, "QuickBrowse");
+    }
+}
+
+internal static class ShellLinkWriter
+{
+    public static void Save(string lnk, string exe, string dir, string description)
+    {
+        IShellLinkW link = (IShellLinkW)new CShellLink();
+        link.SetPath(exe);
+        link.SetWorkingDirectory(dir ?? "");
+        link.SetDescription(description ?? "");
+        link.SetShowCmd(1);
+        IPersistFile file = (IPersistFile)link;
+        file.Save(lnk, true);
+        Marshal.ReleaseComObject(link);
+    }
+
+    [ComImport]
+    [Guid("00021401-0000-0000-C000-000000000046")]
+    private class CShellLink { }
+
+    [ComImport]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    [Guid("000214F9-0000-0000-C000-000000000046")]
+    private interface IShellLinkW
+    {
+        void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder pszFile, int cch, IntPtr pfd, uint fFlags);
+        void GetIDList(out IntPtr ppidl);
+        void SetIDList(IntPtr pidl);
+        void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder pszName, int cch);
+        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+        void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder pszDir, int cch);
+        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string pszDir);
+        void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder pszArgs, int cch);
+        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string pszArgs);
+        void GetHotkey(out short pwHotkey);
+        void SetHotkey(short wHotkey);
+        void GetShowCmd(out int piShowCmd);
+        void SetShowCmd(int iShowCmd);
+        void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder pszIconPath, int cch, out int piIcon);
+        void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string pszIconPath, int iIcon);
+        void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string pszPathRel, uint dwReserved);
+        void Resolve(IntPtr hwnd, uint fFlags);
+        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
+    }
+
+    [ComImport]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    [Guid("0000010b-0000-0000-C000-000000000046")]
+    private interface IPersistFile
+    {
+        void GetClassID(out Guid pClassID);
+        [PreserveSig] int IsDirty();
+        void Load([MarshalAs(UnmanagedType.LPWStr)] string pszFileName, uint dwMode);
+        void Save([MarshalAs(UnmanagedType.LPWStr)] string pszFileName, [MarshalAs(UnmanagedType.Bool)] bool fRemember);
+        void SaveCompleted([MarshalAs(UnmanagedType.LPWStr)] string pszFileName);
+        void GetCurFile([MarshalAs(UnmanagedType.LPWStr)] out string ppszFileName);
     }
 }
